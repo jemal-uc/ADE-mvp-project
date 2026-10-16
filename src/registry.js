@@ -166,6 +166,18 @@ class AgentRegistry {
       );
     }
 
+    if (role === 'implementer') {
+      const caps = adapter.capabilities || [];
+      const hasCoding = caps.includes('coding') || caps.includes('file-editing') || caps.includes('tool-execution') || adapter.hasCodingTools;
+      if (!hasCoding) {
+        throw new UnsupportedRoleError(
+          agentId,
+          'implementer',
+          `SECURITY GUARD: Agent "${adapter.name}" lacks verified coding or tool execution capabilities and cannot be assigned to the implementer role.`
+        );
+      }
+    }
+
     setAgentRole(role, agentId);
     return this.getRoles();
   }
@@ -185,6 +197,17 @@ class AgentRegistry {
           role,
           `Agent "${adapter.name}" does not support role "${role}". Supported: ${adapter.supportedRoles.join(', ')}.`
         );
+      }
+      if (role === 'implementer') {
+        const caps = adapter.capabilities || [];
+        const hasCoding = caps.includes('coding') || caps.includes('file-editing') || caps.includes('tool-execution') || adapter.hasCodingTools;
+        if (!hasCoding) {
+          throw new UnsupportedRoleError(
+            agentId,
+            'implementer',
+            `SECURITY GUARD: Agent "${adapter.name}" lacks verified coding or tool execution capabilities and cannot be assigned to the implementer role.`
+          );
+        }
       }
     }
   }

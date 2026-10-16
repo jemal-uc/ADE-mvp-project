@@ -209,7 +209,8 @@ class OrchestrationEngine extends EventEmitter {
       } catch {}
 
       const planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
-        timeoutMs: timeouts.planning
+        timeoutMs: timeouts.planning,
+        model: analystAgent.model
       });
 
       const validatedTargetFile = validateTargetPath(task.workspace, planResult.taskPlan.targetFile);
@@ -264,7 +265,10 @@ class OrchestrationEngine extends EventEmitter {
         planResult.taskPlan,
         task.workspace,
         validatedTargetFile,
-        { timeoutMs: timeouts.worker }
+        {
+          timeoutMs: timeouts.worker,
+          model: workerAgent.model
+        }
       );
 
       logger.setPhase('workerImplementation', workerResult);
@@ -372,7 +376,11 @@ class OrchestrationEngine extends EventEmitter {
         planResult.taskPlan,
         telemetry.gitDiff,
         task.workspace,
-        { timeoutMs: timeouts.review, testEvidence }
+        {
+          timeoutMs: timeouts.review,
+          testEvidence,
+          model: reviewerAgent.model
+        }
       );
 
       const isApproved = Boolean(reviewResult.review && reviewResult.review.isApproved);

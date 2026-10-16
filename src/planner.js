@@ -64,9 +64,15 @@ CRITICAL RULES:
 3. Return ONLY the raw JSON object. Do not include markdown codeblocks or surrounding conversational text.
 4. Do NOT instruct the worker to run terminal commands, shell commands, or test runners. Focus instructions strictly on the file edits to make in the target file. Testing is executed separately by the orchestrator.`;
 
+  const args = ['exec', '--sandbox', 'workspace-write'];
+  if (options.model) {
+    args.push('-m', options.model);
+  }
+  args.push(systemPrompt);
+
   const result = await runProcess(
     CODEX_EXE,
-    ['exec', '--sandbox', 'workspace-write', systemPrompt],
+    args,
     workspacePath,
     { timeoutMs }
   );

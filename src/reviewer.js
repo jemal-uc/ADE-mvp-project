@@ -52,9 +52,15 @@ Return ONLY a valid JSON object adhering to this schema:
 
 Return raw JSON only without markdown formatting.`;
 
+  const args = ['exec', '--sandbox', 'workspace-write'];
+  if (options.model) {
+    args.push('-m', options.model);
+  }
+  args.push(qaPrompt);
+
   const result = await runProcess(
     CODEX_EXE,
-    ['exec', '--sandbox', 'workspace-write', qaPrompt],
+    args,
     workspacePath,
     { timeoutMs }
   );

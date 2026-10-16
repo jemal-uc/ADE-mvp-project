@@ -29,9 +29,15 @@ Modify ${validatedTargetFile} directly using file editing tools to satisfy all c
 CRITICAL: Do NOT execute shell commands or test runners in the terminal. Apply file edits directly to ${validatedTargetFile}.`;
 
   // Explicit safety: Never pass --dangerously-skip-permissions
+  const args = [];
+  if (options.model) {
+    args.push('--model', options.model);
+  }
+  args.push('-p', workerPrompt);
+
   const result = await runProcess(
     AGY_EXE,
-    ['-p', workerPrompt],
+    args,
     workspacePath,
     { timeoutMs }
   );

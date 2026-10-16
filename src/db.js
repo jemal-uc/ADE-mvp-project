@@ -462,12 +462,13 @@ function setSetting(key, value, db = null) {
 function createProvider(provider, db = null) {
   const activeDb = db || getDb();
   const now = new Date().toISOString();
+  const providerId = provider.id || `prov_${provider.providerType || provider.provider_type || 'custom'}_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
   const stmt = activeDb.prepare(`
     INSERT INTO providers (id, name, provider_type, auth_method, endpoint_url, cred_ref, status, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
-    provider.id,
+    providerId,
     provider.name,
     provider.providerType || provider.provider_type,
     provider.authMethod || provider.auth_method || 'none',
@@ -477,7 +478,7 @@ function createProvider(provider, db = null) {
     provider.createdAt || now,
     provider.updatedAt || now
   );
-  return getProvider(provider.id, activeDb);
+  return getProvider(providerId, activeDb);
 }
 
 function getProvider(id, db = null) {
@@ -697,6 +698,8 @@ function createDbAgent(agent, db = null) {
           ? agent.role_capabilities
           : (agent.supported_roles_json || '[]'))));
 
+  const agentId = agent.id || `agent_${(agent.modelId || agent.model_id || 'custom').replace(/[^a-zA-Z0-9_-]/g, '_')}_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+
   const stmt = activeDb.prepare(`
     INSERT INTO agents (
       id, name, provider_id, model_id, adapter_type, capabilities_json,
@@ -706,7 +709,7 @@ function createDbAgent(agent, db = null) {
   `);
 
   stmt.run(
-    agent.id,
+    agentId,
     agent.name,
     agent.providerId || agent.provider_id,
     agent.modelId || agent.model_id,
@@ -720,7 +723,7 @@ function createDbAgent(agent, db = null) {
     agent.updatedAt || now
   );
 
-  return getDbAgent(agent.id, activeDb);
+  return getDbAgent(agentId, activeDb);
 }
 
 function getDbAgent(id, db = null) {

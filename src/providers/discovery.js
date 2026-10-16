@@ -90,7 +90,8 @@ async function discoverModels(provider, explicitKey = null) {
       const res = await fetch(`${baseUrl}/models`, {
         method: 'GET',
         headers,
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(15000),
+        redirect: 'error'
       });
 
       if (!res.ok) {
@@ -129,7 +130,8 @@ async function discoverModels(provider, explicitKey = null) {
       const res = await fetch(`${baseUrl}/models?key=${apiKey}`, {
         method: 'GET',
         headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(15000),
+        redirect: 'error'
       });
 
       if (!res.ok) {
@@ -164,7 +166,8 @@ async function discoverModels(provider, explicitKey = null) {
           'x-api-key': apiKey,
           'anthropic-version': '2023-06-01'
         },
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(15000),
+        redirect: 'error'
       });
 
       if (!res.ok) {

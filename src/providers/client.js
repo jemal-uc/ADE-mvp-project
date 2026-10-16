@@ -22,8 +22,9 @@ class ProviderClientError extends Error {
 function sanitizeErrorMessage(msg) {
   if (!msg || typeof msg !== 'string') return 'Unknown provider error';
   return msg
-    .replace(/(?:key|token|auth|bearer|secret)=[^\s&]+/gi, '$1=[REDACTED]')
+    .replace(/(?:key|token|auth|bearer|secret|apikey|api_key|password)=[^\s&]+/gi, '$1=[REDACTED]')
     .replace(/Bearer\s+[a-zA-Z0-9_\-\.]+/gi, 'Bearer [REDACTED]')
+    .replace(/sk-[a-zA-Z0-9_\-]{16,}/gi, 'sk-[REDACTED]')
     .replace(/key=[a-zA-Z0-9_\-]+/gi, 'key=[REDACTED]');
 }
 
@@ -138,7 +139,8 @@ async function testConnection(provider, explicitKey = null) {
     const res = await fetch(targetUrl, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(10000)
+      signal: AbortSignal.timeout(10000),
+      redirect: 'error'
     });
 
     const latencyMs = Date.now() - startTime;
@@ -202,7 +204,8 @@ async function completeChat({ provider, modelId, systemPrompt, userPrompt, tempe
           temperature,
           max_tokens: maxTokens
         }),
-        signal: AbortSignal.timeout(45000)
+        signal: AbortSignal.timeout(45000),
+        redirect: 'error'
       });
 
       if (!res.ok) {
@@ -240,7 +243,8 @@ async function completeChat({ provider, modelId, systemPrompt, userPrompt, tempe
             maxOutputTokens: maxTokens
           }
         }),
-        signal: AbortSignal.timeout(45000)
+        signal: AbortSignal.timeout(45000),
+        redirect: 'error'
       });
 
       if (!res.ok) {
@@ -273,7 +277,8 @@ async function completeChat({ provider, modelId, systemPrompt, userPrompt, tempe
           max_tokens: maxTokens,
           temperature
         }),
-        signal: AbortSignal.timeout(45000)
+        signal: AbortSignal.timeout(45000),
+        redirect: 'error'
       });
 
       if (!res.ok) {
