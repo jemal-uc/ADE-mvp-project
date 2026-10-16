@@ -62,6 +62,11 @@ function validateArtifactPath(taskDir, targetFilePath) {
 function saveArtifact({ taskId, artifactType, name, content, mimeType = 'text/plain' }) {
   const taskDir = getTaskArtifactsDir(taskId);
 
+  // Reject path traversal attempts in artifact name
+  if (!name || typeof name !== 'string' || name.includes('..') || name.includes('/') || name.includes('\\')) {
+    throw new ArtifactSecurityError(`Artifact path "${name}" escapes authorized task boundary.`);
+  }
+
   // Sanitize filename
   const safeName = path.basename(name).replace(/[^a-zA-Z0-9_\-\.]/g, '_');
   const filePath = path.join(taskDir, safeName);

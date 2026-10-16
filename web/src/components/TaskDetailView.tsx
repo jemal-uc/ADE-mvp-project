@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { TaskRecord, InterAgentEvent } from '../api';
-import { fetchTaskDetail, cancelTask, subscribeToTaskEvents, fetchInterAgentEvents } from '../api';
+import {
+  fetchTaskDetail,
+  cancelTask,
+  subscribeToTaskEvents,
+  fetchInterAgentEvents,
+  requestHumanReview,
+  pauseRevisions
+} from '../api';
 import { InterAgentConversationView } from './InterAgentConversationView';
 
 interface TaskDetailViewProps {
@@ -8,14 +15,15 @@ interface TaskDetailViewProps {
   onBack: () => void;
 }
 
-const STEPS = ['QUEUED', 'PLANNING', 'IMPLEMENTING', 'TESTING', 'REVIEWING', 'COMPLETED'];
+const STEPS = ['QUEUED', 'PLANNING', 'IMPLEMENTING', 'VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED'];
 
 export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }) => {
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [interAgentEvents, setInterAgentEvents] = useState<InterAgentEvent[]>([]);
-  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'tests' | 'review' | 'raw'>('feed');
+  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw'>('feed');
   const [cancelling, setCancelling] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -97,8 +105,34 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
     }
   };
 
+  const handlePauseRevisions = async () => {
+    setActionLoading(true);
+    try {
+      await pauseRevisions(taskId, 'Revisions paused by user via Web Dashboard.');
+      const updated = await fetchTaskDetail(taskId);
+      setTask(updated.task);
+    } catch (err: any) {
+      alert(`Pause revisions failed: ${err.message}`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRequestReview = async () => {
+    setActionLoading(true);
+    try {
+      await requestHumanReview(taskId, 'Human review requested by user via Web Dashboard.');
+      const updated = await fetchTaskDetail(taskId);
+      setTask(updated.task);
+    } catch (err: any) {
+      alert(`Request review failed: ${err.message}`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const isTerminal = task
-    ? ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'BLOCKED', 'INTERRUPTED'].includes(task.status)
+    ? ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'BLOCKED', 'INTERRUPTED', 'NEEDS_HUMAN_REVIEW'].includes(task.status)
     : false;
 
   const renderDiff = (diffText: string | null | undefined) => {
@@ -134,15 +168,20 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <button className="btn btn-secondary" onClick={onBack}>
             ← Back
           </button>
           <div>
-            <h1 style={{ fontSize: '1.4rem', color: '#fff', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <h1 style={{ fontSize: '1.4rem', color: '#fff', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               Task <span style={{ fontFamily: 'monospace', color: 'var(--accent-cyan)' }}>{taskId}</span>
               {task && <span className={`badge badge-${task.status.toLowerCase()}`}>{task.status}</span>}
+              {task?.revisionCount !== undefined && task.revisionCount > 0 && (
+                <span className="badge badge-warning" style={{ fontSize: '0.75rem' }}>
+                  Revision {task.revisionCount} / {task.maxRevisions ?? 2}
+                </span>
+              )}
             </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
               Workspace: <code>{task?.workspace}</code>
@@ -155,13 +194,21 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
           {!isTerminal && (
-            <button className="btn btn-danger" onClick={handleCancel} disabled={cancelling}>
-              {cancelling ? 'Cancelling...' : '⏹ Cancel Task'}
-            </button>
+            <>
+              <button className="btn btn-warning" onClick={handlePauseRevisions} disabled={actionLoading} style={{ fontSize: '0.82rem' }}>
+                ⏸ Pause Revisions
+              </button>
+              <button className="btn btn-secondary" onClick={handleRequestReview} disabled={actionLoading} style={{ fontSize: '0.82rem' }}>
+                ✋ Request Human Review
+              </button>
+              <button className="btn btn-danger" onClick={handleCancel} disabled={cancelling} style={{ fontSize: '0.82rem' }}>
+                {cancelling ? 'Cancelling...' : '⏹ Cancel Task'}
+              </button>
+            </>
           )}
-          <button className="btn btn-secondary" onClick={() => fetchTaskDetail(taskId).then((r) => setTask(r.task))}>
+          <button className="btn btn-secondary" onClick={() => fetchTaskDetail(taskId).then((r) => setTask(r.task))} style={{ fontSize: '0.82rem' }}>
             ↻ Refresh
           </button>
         </div>
@@ -173,7 +220,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
         </div>
       )}
 
-      {/* Stepper Progress Bar (Phase 10.3.1: Accurate Step State Resolution) */}
+      {/* Stepper Progress Bar */}
       <div className="stepper-container">
         {STEPS.map((step, idx) => {
           let statusClass = '';
@@ -186,11 +233,16 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
               statusClass = task.status !== 'QUEUED' ? 'completed' : 'active';
             } else if (step === 'PLANNING') {
               if (task.status === 'FAILED' && !task.plan) statusClass = 'failed';
-              else if (task.plan || ['IMPLEMENTING', 'TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+              else if (task.plan || ['IMPLEMENTING', 'VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
             } else if (step === 'IMPLEMENTING') {
               if (task.status === 'TIMED_OUT' && !task.review) statusClass = 'failed';
               else if (task.status === 'FAILED' && task.plan && !task.gitDiff && !task.review) statusClass = 'failed';
-              else if (task.gitDiff !== undefined || task.testResults || task.review || ['TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+              else if (task.gitDiff !== undefined || task.analystVerification || task.testResults || task.review || ['VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+            } else if (step === 'VERIFYING') {
+              if (task.status === 'VERIFYING') statusClass = 'active';
+              else if (task.analystVerification) {
+                statusClass = task.analystVerification.aligned ? 'completed' : 'failed';
+              } else if (['TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
             } else if (step === 'TESTING') {
               if (task.status === 'FAILED' && task.testResults && !task.testResults.passed && !task.review) statusClass = 'failed';
               else if (task.testResults || ['REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
@@ -254,6 +306,12 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           onClick={() => setActiveTab('diff')}
         >
           Git Diff {task?.gitDiff ? `(${task.gitDiff.length} B)` : ''}
+        </button>
+        <button
+          className={`btn ${activeTab === 'verification' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('verification')}
+        >
+          Analyst Gate {task?.analystVerification ? (task.analystVerification.aligned ? '✓ ALIGNED' : '✗ MISMATCH') : ''}
         </button>
         <button
           className={`btn ${activeTab === 'tests' ? 'btn-primary' : 'btn-secondary'}`}
@@ -356,6 +414,91 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
         <div className="card">
           <div className="card-title">Implementation Changes (Antigravity CLI)</div>
           {renderDiff(task?.gitDiff)}
+        </div>
+      )}
+
+      {activeTab === 'verification' && (
+        <div className="card">
+          <div className="card-title">Analyst Verification Gate (OpenAI Codex Analyst)</div>
+          {task?.analystVerification ? (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem', marginBottom: '1.25rem', flexWrap: 'wrap' }}>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Analyst Verdict:</span>{' '}
+                  <strong style={{ fontSize: '1.1rem', color: task.analystVerification.aligned ? '#34d399' : '#f87171' }}>
+                    {task.analystVerification.verdict}
+                  </strong>
+                </div>
+                <div>
+                  <span className={`badge ${task.analystVerification.aligned ? 'badge-completed' : 'badge-failed'}`}>
+                    {task.analystVerification.aligned ? 'ALIGNED WITH CONTRACT' : 'MISMATCH DETECTED'}
+                  </span>
+                </div>
+                {typeof task.analystVerification.decisionExplanation?.confidenceScore === 'number' && (
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>Confidence:</span>{' '}
+                    <strong style={{ color: 'var(--accent-cyan)' }}>
+                      {(task.analystVerification.decisionExplanation.confidenceScore * 100).toFixed(0)}%
+                    </strong>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ marginBottom: '1.25rem', backgroundColor: 'var(--bg-secondary)', padding: '1rem', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', fontWeight: 700 }}>
+                  Decision Rationale:
+                </span>
+                <p style={{ marginTop: '0.4rem', color: '#fff', fontSize: '0.92rem', lineHeight: 1.5 }}>
+                  {task.analystVerification.decisionExplanation?.rationale || task.analystVerification.decisionExplanation?.summary}
+                </p>
+                {task.analystVerification.decisionExplanation?.evidence && task.analystVerification.decisionExplanation.evidence.length > 0 && (
+                  <div style={{ marginTop: '0.75rem' }}>
+                    <span style={{ color: 'var(--accent-cyan)', fontSize: '0.8rem', fontWeight: 600 }}>Evidence Points:</span>
+                    <ul style={{ margin: '0.35rem 0 0 1.25rem', padding: 0, fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                      {task.analystVerification.decisionExplanation.evidence.map((evItem, idx) => (
+                        <li key={idx} style={{ marginBottom: '0.2rem' }}>{evItem}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              {task.analystVerification.criteriaEvaluations && task.analystVerification.criteriaEvaluations.length > 0 && (
+                <div>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', marginBottom: '0.5rem' }}>
+                    Acceptance Criteria Verification:
+                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                    {task.analystVerification.criteriaEvaluations.map((item, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          padding: '0.8rem',
+                          backgroundColor: 'var(--bg-secondary)',
+                          borderRadius: '6px',
+                          border: '1px solid var(--border-subtle)'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.3rem' }}>
+                          <strong>{item.criterion}</strong>
+                          <span className={`badge ${item.satisfied ? 'badge-completed' : 'badge-failed'}`}>
+                            {item.satisfied ? 'SATISFIED' : 'UNMET'}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                          {item.evidence}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ color: 'var(--text-muted)', padding: '2rem', textAlign: 'center' }}>
+              Analyst Verification Gate has not run for this task yet.
+            </div>
+          )}
         </div>
       )}
 

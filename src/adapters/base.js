@@ -47,6 +47,10 @@ class BaseAgentAdapter {
     throw new UnsupportedRoleError(this.id, 'reviewer', 'Review execution is not supported by this agent.');
   }
 
+  async executeVerification(params) {
+    throw new UnsupportedRoleError(this.id, 'analyst', 'Verification execution is not supported by this agent.');
+  }
+
   toJSON() {
     return {
       id: this.id,

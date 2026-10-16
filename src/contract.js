@@ -197,7 +197,7 @@ function createContractFromPlan(plan, originalRequest, workspaceRoot) {
     targetFiles: [targetFile],
     taskDescription: plan.taskDescription || originalRequest,
     acceptanceCriteria: plan.acceptanceCriteria,
-    implementationInstructions: plan.implementationInstructions,
+    implementationInstructions: plan.implementationInstructions || plan.taskDescription || originalRequest,
     allowedModifications: [targetFile],
     testStrategy: plan.testStrategy || { autoDetect: true }
   });

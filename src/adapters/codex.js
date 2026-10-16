@@ -8,6 +8,7 @@ const { BaseAgentAdapter, UnsupportedRoleError } = require('./base');
 const { CODEX_EXE } = require('../config');
 const { planTask } = require('../planner');
 const { reviewTask } = require('../reviewer');
+const { verifyTaskImplementation } = require('../verification');
 
 class CodexAdapter extends BaseAgentAdapter {
   constructor() {
@@ -54,6 +55,10 @@ class CodexAdapter extends BaseAgentAdapter {
 
   async executeReview(taskPlan, gitDiff, workspacePath, options = {}) {
     return await reviewTask(taskPlan, gitDiff, workspacePath, options);
+  }
+
+  async executeVerification(params) {
+    return await verifyTaskImplementation(params);
   }
 }
 

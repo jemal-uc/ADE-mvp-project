@@ -143,6 +143,46 @@ async function taskRoutes(fastify, options) {
   });
 
   /**
+   * POST /api/tasks/:id/request-review
+   * Requests human intervention/review on an active or revising task.
+   */
+  fastify.post('/api/tasks/:id/request-review', async (req, reply) => {
+    const { id } = req.params;
+    const { reason = 'Human review requested via Web UI.' } = req.body || {};
+
+    try {
+      const result = engine.requestHumanReview(id, reason);
+      return result;
+    } catch (err) {
+      reply.code(400).send({
+        statusCode: 400,
+        error: 'HumanReviewError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
+   * POST /api/tasks/:id/pause-revisions
+   * Pauses the automated revision loop on a task.
+   */
+  fastify.post('/api/tasks/:id/pause-revisions', async (req, reply) => {
+    const { id } = req.params;
+    const { reason = 'Revision loop paused via Web UI.' } = req.body || {};
+
+    try {
+      const result = engine.pauseRevisions(id, reason);
+      return result;
+    } catch (err) {
+      reply.code(400).send({
+        statusCode: 400,
+        error: 'PauseRevisionsError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
    * GET /api/tasks/:id/events
    * Server-Sent Events (SSE) live execution stream with sequence tracking and replay.
    */
@@ -288,11 +328,12 @@ async function taskRoutes(fastify, options) {
       return;
     }
 
-    const { after, stage, eventType, limit, offset } = req.query || {};
+    const { after, stage, eventType, revisionRound, limit, offset } = req.query || {};
     const interAgentEvents = getInterAgentEvents(id, {
       afterSequence: after !== undefined ? Number(after) : undefined,
       stage,
       eventType,
+      revisionRound: revisionRound !== undefined ? Number(revisionRound) : undefined,
       limit: limit !== undefined ? Number(limit) : undefined,
       offset: offset !== undefined ? Number(offset) : undefined
     });

@@ -147,7 +147,7 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_artifacts_task ON task_artifacts(task_id);
   `);
 
-    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1)
+    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4)
   try {
     const taskCols = db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name);
     if (!taskCols.includes('contract_json')) {
@@ -155,6 +155,15 @@ function getDb(dbPath = null) {
     }
     if (!taskCols.includes('scope_json')) {
       db.exec("ALTER TABLE tasks ADD COLUMN scope_json TEXT");
+    }
+    if (!taskCols.includes('revision_count')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN revision_count INTEGER DEFAULT 0");
+    }
+    if (!taskCols.includes('max_revisions')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN max_revisions INTEGER DEFAULT 2");
+    }
+    if (!taskCols.includes('analyst_verification_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN analyst_verification_json TEXT");
     }
 
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
@@ -182,7 +191,17 @@ function getDb(dbPath = null) {
     if (!eventCols.includes('execution_stage')) {
       db.exec("ALTER TABLE inter_agent_events ADD COLUMN execution_stage TEXT NOT NULL DEFAULT 'QUEUED'");
     }
+    if (!eventCols.includes('revision_round')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN revision_round INTEGER NOT NULL DEFAULT 1");
+    }
+    if (!eventCols.includes('contract_hash')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN contract_hash TEXT");
+    }
+    if (!eventCols.includes('execution_id')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN execution_id TEXT");
+    }
     db.exec("CREATE INDEX IF NOT EXISTS idx_agent_events_seq ON inter_agent_events(task_id, sequence_number)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_agent_events_round ON inter_agent_events(task_id, revision_round)");
   } catch {}
 
   // Default agent roles if not yet seeded
@@ -256,7 +275,7 @@ function getDb(dbPath = null) {
  */
 function recoverInterruptedTasks(db = null) {
   const activeDb = db || getDb();
-  const nonTerminal = ['QUEUED', 'PLANNING', 'IMPLEMENTING', 'TESTING', 'REVIEWING'];
+  const nonTerminal = ['QUEUED', 'PLANNING', 'IMPLEMENTING', 'VERIFYING', 'TESTING', 'REVIEWING', 'REVISING'];
   const placeholders = nonTerminal.map(() => '?').join(',');
   const query = `SELECT id, status FROM tasks WHERE status IN (${placeholders})`;
   const rows = activeDb.prepare(query).all(...nonTerminal);
@@ -302,9 +321,9 @@ function upsertTask(task, db = null) {
         id, prompt, workspace, test_cmd, status, created_at, updated_at,
         completed_at, duration_ms, roles_json, plan_json, git_diff,
         test_results_json, review_json, error_json, log_path,
-        contract_json, scope_json
+        contract_json, scope_json, revision_count, max_revisions, analyst_verification_json
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
@@ -325,7 +344,10 @@ function upsertTask(task, db = null) {
       task.error ? JSON.stringify(task.error) : null,
       task.logPath || null,
       task.contract ? JSON.stringify(task.contract) : null,
-      task.scope ? JSON.stringify(task.scope) : null
+      task.scope ? JSON.stringify(task.scope) : null,
+      task.revisionCount ?? 0,
+      task.maxRevisions ?? 2,
+      task.analystVerification ? JSON.stringify(task.analystVerification) : null
     );
   } else {
     const update = activeDb.prepare(`
@@ -342,7 +364,10 @@ function upsertTask(task, db = null) {
         error_json = COALESCE(?, error_json),
         log_path = COALESCE(?, log_path),
         contract_json = COALESCE(?, contract_json),
-        scope_json = COALESCE(?, scope_json)
+        scope_json = COALESCE(?, scope_json),
+        revision_count = COALESCE(?, revision_count),
+        max_revisions = COALESCE(?, max_revisions),
+        analyst_verification_json = COALESCE(?, analyst_verification_json)
       WHERE id = ?
     `);
     update.run(
@@ -359,6 +384,9 @@ function upsertTask(task, db = null) {
       task.logPath || null,
       task.contract ? JSON.stringify(task.contract) : null,
       task.scope ? JSON.stringify(task.scope) : null,
+      task.revisionCount !== undefined ? task.revisionCount : null,
+      task.maxRevisions !== undefined ? task.maxRevisions : null,
+      task.analystVerification ? JSON.stringify(task.analystVerification) : null,
       task.id
     );
   }
@@ -392,7 +420,10 @@ function getTask(id, db = null) {
     error: row.error_json ? JSON.parse(row.error_json) : null,
     logPath: row.log_path,
     contract: row.contract_json ? JSON.parse(row.contract_json) : null,
-    scope: row.scope_json ? JSON.parse(row.scope_json) : null
+    scope: row.scope_json ? JSON.parse(row.scope_json) : null,
+    revisionCount: row.revision_count ?? 0,
+    maxRevisions: row.max_revisions ?? 2,
+    analystVerification: row.analyst_verification_json ? JSON.parse(row.analyst_verification_json) : null
   };
 }
 
@@ -441,7 +472,12 @@ function listTasks(filters = {}, db = null) {
     testResults: row.test_results_json ? JSON.parse(row.test_results_json) : null,
     review: row.review_json ? JSON.parse(row.review_json) : null,
     error: row.error_json ? JSON.parse(row.error_json) : null,
-    logPath: row.log_path
+    logPath: row.log_path,
+    contract: row.contract_json ? JSON.parse(row.contract_json) : null,
+    scope: row.scope_json ? JSON.parse(row.scope_json) : null,
+    revisionCount: row.revision_count ?? 0,
+    maxRevisions: row.max_revisions ?? 2,
+    analystVerification: row.analyst_verification_json ? JSON.parse(row.analyst_verification_json) : null
   }));
 }
 
@@ -932,14 +968,18 @@ function addInterAgentEvent(event, db = null) {
   const causationId = event.causationId || event.causation_id || null;
   const executionStage = event.executionStage || event.execution_stage || 'QUEUED';
   const eventTimestamp = event.timestamp || event.created_at || now;
+  const revisionRound = event.revisionRound ?? event.revision_round ?? 1;
+  const contractHash = event.contractHash || event.contract_hash || null;
+  const executionId = event.executionId || event.execution_id || null;
 
   const stmt = activeDb.prepare(`
     INSERT INTO inter_agent_events (
       task_id, event_id, schema_version, sequence_number, timestamp,
       sender_agent, recipient_agent, sender_role, recipient_role,
       message_type, message, payload_json, artifacts_json,
-      correlation_id, causation_id, execution_stage, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      correlation_id, causation_id, execution_stage, status,
+      revision_round, contract_hash, execution_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   stmt.run(
@@ -959,13 +999,26 @@ function addInterAgentEvent(event, db = null) {
     correlationId,
     causationId,
     executionStage,
-    event.status || 'processed'
+    event.status || 'processed',
+    revisionRound,
+    contractHash,
+    executionId
   );
+
+  let parsedPayload = {};
+  try {
+    parsedPayload = typeof event.payload === 'object' && event.payload !== null
+      ? event.payload
+      : JSON.parse(payloadStr);
+  } catch {
+    parsedPayload = event.payload || {};
+  }
 
   return {
     id: eventId,
     eventId,
     event_id: eventId,
+    messageId: eventId,
     schemaVersion,
     schema_version: schemaVersion,
     taskId,
@@ -990,7 +1043,9 @@ function addInterAgentEvent(event, db = null) {
     messageType: eventType,
     event_type: eventType,
     message,
-    payload: event.payload,
+    content: message,
+    payload: parsedPayload,
+    decisionExplanation: event.decisionExplanation || (typeof parsedPayload === 'object' && parsedPayload ? parsedPayload.decisionExplanation : null) || null,
     artifactReferences: event.artifacts || null,
     artifacts: event.artifacts || null,
     correlationId,
@@ -999,6 +1054,12 @@ function addInterAgentEvent(event, db = null) {
     causation_id: causationId,
     executionStage,
     execution_stage: executionStage,
+    revisionRound,
+    revision_round: revisionRound,
+    contractHash,
+    contract_hash: contractHash,
+    executionId,
+    execution_id: executionId,
     status: event.status || 'processed'
   };
 }
@@ -1019,6 +1080,10 @@ function getInterAgentEvents(taskId, options = {}, db = null) {
   if (options && options.eventType) {
     query += ' AND message_type = ?';
     params.push(String(options.eventType));
+  }
+  if (options && options.revisionRound !== undefined && options.revisionRound !== null) {
+    query += ' AND revision_round = ?';
+    params.push(Number(options.revisionRound));
   }
 
   query += ' ORDER BY sequence_number ASC, id ASC';
@@ -1047,10 +1112,15 @@ function getInterAgentEvents(taskId, options = {}, db = null) {
       } catch {}
     }
 
+    const decisionExplanation = (parsedPayload && typeof parsedPayload === 'object' && parsedPayload.decisionExplanation)
+      ? parsedPayload.decisionExplanation
+      : null;
+
     return {
       id: r.id,
       eventId: r.event_id,
       event_id: r.event_id,
+      messageId: r.event_id,
       schemaVersion: r.schema_version || '1.0',
       schema_version: r.schema_version || '1.0',
       taskId: r.task_id,
@@ -1075,7 +1145,9 @@ function getInterAgentEvents(taskId, options = {}, db = null) {
       messageType: r.message_type,
       event_type: r.message_type,
       message: r.message || '',
+      content: r.message || '',
       payload: parsedPayload,
+      decisionExplanation,
       artifactReferences: parsedArtifacts,
       artifacts: parsedArtifacts,
       correlationId: r.correlation_id || r.task_id,
@@ -1084,6 +1156,12 @@ function getInterAgentEvents(taskId, options = {}, db = null) {
       causation_id: r.causation_id || null,
       executionStage: r.execution_stage || 'QUEUED',
       execution_stage: r.execution_stage || 'QUEUED',
+      revisionRound: r.revision_round ?? 1,
+      revision_round: r.revision_round ?? 1,
+      contractHash: r.contract_hash || null,
+      contract_hash: r.contract_hash || null,
+      executionId: r.execution_id || null,
+      execution_id: r.execution_id || null,
       status: r.status
     };
   });

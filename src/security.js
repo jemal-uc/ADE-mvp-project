@@ -129,7 +129,7 @@ function redactSecrets(input) {
 
   // 2. Common API token formats (OpenAI, Anthropic, Gemini, GitHub)
   text = text.replace(/sk-[A-Za-z0-9_\-]{16,}/g, 'sk-[REDACTED]');
-  text = text.replace(/ghp_[A-Za-z0-9]{36}/g, 'ghp_[REDACTED]');
+  text = text.replace(/ghp_[A-Za-z0-9]{16,}/g, 'ghp_[REDACTED]');
   text = text.replace(/AIza[0-9A-Za-z-_]{35}/g, 'AIza[REDACTED]');
   text = text.replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+/g, '[REDACTED_JWT]');
 

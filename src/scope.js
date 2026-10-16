@@ -103,11 +103,15 @@ function takeWorkspaceSnapshot(workspaceRoot) {
     filesRecord[k] = v;
   }
 
+  const combinedHashes = Object.keys(filesRecord).sort().map(k => `${k}:${filesRecord[k].hash}`).join(';');
+  const snapshotHash = crypto.createHash('sha256').update(combinedHashes).digest('hex');
+
   return {
     timestamp: Date.now(),
     workspaceRoot: root,
     fileCount: fileMap.size,
     files: filesRecord,
+    snapshotHash,
     gitPorcelain
   };
 }
@@ -228,6 +232,7 @@ function generateComprehensiveDiff(workspaceRoot, scopeEvaluation) {
 
   // 1. Tracked modified files: run git diff on each modified file specifically
   for (const relPath of modifiedFiles) {
+    let diffChunk = null;
     try {
       const gitDiffChunk = execSync(`git diff -- "${relPath}"`, {
         cwd: root,
@@ -236,9 +241,29 @@ function generateComprehensiveDiff(workspaceRoot, scopeEvaluation) {
         windowsHide: true
       }).trim();
       if (gitDiffChunk) {
-        diffChunks.push(gitDiffChunk);
+        diffChunk = gitDiffChunk;
       }
     } catch {}
+
+    if (!diffChunk) {
+      // Fallback unified diff if directory is not a git repo
+      const fullPath = path.join(root, relPath);
+      try {
+        const content = fs.readFileSync(fullPath, 'utf8');
+        const lines = content.split(/\r?\n/);
+        diffChunk = [
+          `diff --git a/${relPath} b/${relPath}`,
+          `--- a/${relPath}`,
+          `+++ b/${relPath}`,
+          `@@ -0,0 +1,${lines.length} @@`,
+          ...lines.map((l) => `+${l}`)
+        ].join('\n');
+      } catch {}
+    }
+
+    if (diffChunk) {
+      diffChunks.push(diffChunk);
+    }
   }
 
   // 2. Newly created files (untracked or new): generate standard unified diff chunk

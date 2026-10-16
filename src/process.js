@@ -37,6 +37,10 @@ function runProcess(exe, args, cwd, options = {}) {
       env
     });
 
+    if (typeof options.onSpawn === 'function') {
+      try { options.onSpawn(proc); } catch {}
+    }
+
     // Close stdin immediately to prevent CLI agents from hanging on unclosed stdin streams
     try {
       proc.stdin.end();
@@ -67,18 +71,47 @@ function runProcess(exe, args, cwd, options = {}) {
       }
     }, timeoutMs);
 
+    function classifyExecution(code, out, err, isTimeout) {
+      if (isTimeout) return 'TIMEOUT';
+      const combined = `${out}\n${err}`.toLowerCase();
+      if (
+        combined.includes('rate_limit') ||
+        combined.includes('insufficient_quota') ||
+        combined.includes('quota exceeded') ||
+        combined.includes('resource_exhausted') ||
+        combined.includes('429 too many requests')
+      ) {
+        return 'PROVIDER_LIMIT';
+      }
+      if (
+        combined.includes('permission denied') ||
+        combined.includes('eacces') ||
+        combined.includes('unauthorized') ||
+        combined.includes('forbidden')
+      ) {
+        return 'PERMISSION_DENIED';
+      }
+      return 'STANDARD';
+    }
+
     proc.on('close', (code) => {
       if (procEnded) return;
       procEnded = true;
       clearTimeout(timer);
 
       const durationMs = Date.now() - startTime;
+      const cleanOut = redactSecrets(stdout.trim());
+      const cleanErr = redactSecrets(stderr.trim());
+      const classification = classifyExecution(code, cleanOut, cleanErr, timedOut);
+
       resolve({
         code: code ?? -1,
-        stdout: redactSecrets(stdout.trim()),
-        stderr: redactSecrets(stderr.trim()),
+        stdout: cleanOut,
+        stderr: cleanErr,
         durationMs,
-        timedOut
+        timedOut,
+        classification,
+        pid: proc.pid
       });
     });
 
@@ -88,12 +121,18 @@ function runProcess(exe, args, cwd, options = {}) {
       clearTimeout(timer);
 
       const durationMs = Date.now() - startTime;
+      const cleanOut = redactSecrets(stdout.trim());
+      const cleanErr = redactSecrets(err.message);
+      const classification = classifyExecution(-1, cleanOut, cleanErr, timedOut);
+
       resolve({
         code: -1,
-        stdout: redactSecrets(stdout.trim()),
-        stderr: redactSecrets(err.message),
+        stdout: cleanOut,
+        stderr: cleanErr,
         durationMs,
-        timedOut
+        timedOut,
+        classification,
+        pid: proc.pid
       });
     });
   });

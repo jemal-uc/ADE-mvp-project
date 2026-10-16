@@ -1,6 +1,7 @@
 /**
- * Inter-Agent Communication Contract & Event Model (Phase 10.3)
+ * Inter-Agent Communication Contract & Event Model (Phase 10.4 - Schema v1.1)
  * Provides versioned, structured, auditable communication between orchestrator and specialist agents.
+ * Supports multi-round collaboration room, analyst verification gate, QA findings, and revision loops.
  * Enforces secret scrubbing, 32KB payload boundaries, and monotonic per-task ordering.
  */
 
@@ -10,11 +11,13 @@ const EventEmitter = require('events');
 
 const MAX_PAYLOAD_BYTES = 32768; // 32 KB
 const SCHEMA_VERSION = '1.0';
+const SCHEMA_VERSION_1_1 = '1.1';
 
 /**
- * Standard Communication Event Classes (Phase 10.3 Taxonomy)
+ * Standard Communication Event Classes (Phase 10.4 Protocol v1.1 & Phase 10.3 Taxonomy)
  */
 const EVENT_CLASSES = {
+  // Phase 10.3 Taxonomy (Preserved strictly for backward compatibility)
   USER_TASK: 'USER_TASK',
   ANALYST_INSTRUCTION: 'ANALYST_INSTRUCTION',
   DELEGATION: 'DELEGATION',
@@ -23,7 +26,19 @@ const EVENT_CLASSES = {
   TEST_RESULT: 'TEST_RESULT',
   QA_FEEDBACK: 'QA_FEEDBACK',
   REVISION_REQUEST: 'REVISION_REQUEST',
-  SYSTEM_EVENT: 'SYSTEM_EVENT'
+  SYSTEM_EVENT: 'SYSTEM_EVENT',
+
+  // Phase 10.4 Protocol v1.1 Canonical Types
+  USER_REQUEST: 'USER_REQUEST',
+  TASK_PLAN: 'TASK_PLAN',
+  IMPLEMENTATION_PROGRESS: 'IMPLEMENTATION_PROGRESS',
+  IMPLEMENTATION_REPORT: 'IMPLEMENTATION_REPORT',
+  ANALYST_VERIFICATION: 'ANALYST_VERIFICATION',
+  QA_FINDING: 'QA_FINDING',
+  REVISION_RESPONSE: 'REVISION_RESPONSE',
+  TECHNICAL_APPROVAL: 'TECHNICAL_APPROVAL',
+  ESCALATION: 'ESCALATION',
+  SYSTEM_TELEMETRY: 'SYSTEM_TELEMETRY'
 };
 
 /**
@@ -40,12 +55,11 @@ const EVENT_TYPES = {
   TASK_APPROVED: 'TASK_APPROVED',
   TASK_REJECTED: 'TASK_REJECTED',
   ERROR_OCCURRED: 'ERROR_OCCURRED',
-  // Direct inclusion of Phase 10.3 classes
   ...EVENT_CLASSES
 };
 
 /**
- * Maps legacy event types to Phase 10.3 structured event classes
+ * Maps legacy event types to structured event classes
  */
 const LEGACY_TYPE_MAP = {
   TASK_ASSIGNED: EVENT_CLASSES.USER_TASK,
@@ -66,7 +80,7 @@ const eventBus = new InterAgentEventBus();
 eventBus.setMaxListeners(200);
 
 /**
- * Normalizes an event type to canonical Phase 10.3 taxonomy while preserving legacy identifiers.
+ * Normalizes an event type to canonical taxonomy while preserving legacy identifiers.
  */
 function normalizeEventType(type) {
   if (!type) return EVENT_CLASSES.SYSTEM_EVENT;
@@ -119,37 +133,29 @@ function validateEventSchema(evt) {
   if (!evt.taskId) {
     throw new Error('Field "taskId" is required for inter-agent event.');
   }
-  if (!evt.eventType) {
+  const rawType = evt.eventType || evt.messageType;
+  if (!rawType) {
     throw new Error('Field "eventType" is required for inter-agent event.');
   }
-  const normalizedType = normalizeEventType(evt.eventType);
+  const normalizedType = normalizeEventType(rawType);
+  const version = evt.schemaVersion || (
+    evt.revisionRound || evt.contractHash || evt.executionId || evt.messageId ||
+    ['USER_REQUEST', 'TASK_PLAN', 'ANALYST_VERIFICATION', 'QA_FINDING', 'TECHNICAL_APPROVAL', 'REVISION_RESPONSE', 'ESCALATION', 'SYSTEM_TELEMETRY'].includes(rawType)
+      ? SCHEMA_VERSION_1_1
+      : SCHEMA_VERSION
+  );
   return {
     ...evt,
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion: version,
     eventType: normalizedType
   };
 }
 
 /**
  * Records a structured inter-agent communication event in SQLite and broadcasts to the SSE bus.
- *
- * @param {object} params
- * @param {string} params.taskId
- * @param {string} params.eventType
- * @param {string} [params.senderAgentId]
- * @param {string} [params.recipientAgentId]
- * @param {string} [params.senderRole]
- * @param {string} [params.recipientRole]
- * @param {string} [params.message]
- * @param {any} [params.payload]
- * @param {Array<object>} [params.artifactReferences]
- * @param {string} [params.correlationId]
- * @param {string} [params.causationId]
- * @param {string} [params.executionStage]
- * @returns {object} The stored event record
  */
 function recordInterAgentEvent(params) {
-  validateEventSchema(params);
+  const validated = validateEventSchema(params);
 
   const rawEventType = params.eventType || params.messageType || 'SYSTEM_EVENT';
   const canonicalClass = normalizeEventType(rawEventType);
@@ -160,13 +166,17 @@ function recordInterAgentEvent(params) {
 
   let senderRole = params.senderRole || params.sender_role;
   if (!senderRole) {
-    if (senderAgent.includes('analyst') || canonicalClass === EVENT_CLASSES.ANALYST_INSTRUCTION) {
+    if (senderAgent.includes('analyst') || canonicalClass === EVENT_CLASSES.ANALYST_INSTRUCTION || canonicalClass === EVENT_CLASSES.ANALYST_VERIFICATION || canonicalClass === EVENT_CLASSES.TASK_PLAN) {
       senderRole = 'analyst';
-    } else if (senderAgent.includes('worker') || senderAgent.includes('antigravity') || canonicalClass === EVENT_CLASSES.WORKER_RESPONSE) {
+    } else if (senderAgent.includes('worker') || senderAgent.includes('antigravity') || canonicalClass === EVENT_CLASSES.WORKER_RESPONSE || canonicalClass === EVENT_CLASSES.IMPLEMENTATION_REPORT || canonicalClass === EVENT_CLASSES.IMPLEMENTATION_PROGRESS) {
       senderRole = 'worker';
-    } else if (senderAgent.includes('qa') || senderAgent.includes('review') || canonicalClass === EVENT_CLASSES.QA_FEEDBACK) {
+    } else if (senderAgent.includes('qa') || senderAgent.includes('review') || canonicalClass === EVENT_CLASSES.QA_FEEDBACK || canonicalClass === EVENT_CLASSES.QA_FINDING) {
       senderRole = 'qa_reviewer';
-    } else if (senderAgent.includes('user') || canonicalClass === EVENT_CLASSES.USER_TASK) {
+    } else if (senderAgent.includes('coordinator')) {
+      senderRole = 'coordinator';
+    } else if (senderAgent.includes('orchestrator') || canonicalClass === EVENT_CLASSES.DELEGATION || canonicalClass === EVENT_CLASSES.TECHNICAL_APPROVAL) {
+      senderRole = 'orchestrator';
+    } else if (senderAgent.includes('user') || canonicalClass === EVENT_CLASSES.USER_TASK || canonicalClass === EVENT_CLASSES.USER_REQUEST) {
       senderRole = 'user';
     } else {
       senderRole = 'system';
@@ -175,7 +185,9 @@ function recordInterAgentEvent(params) {
 
   let recipientRole = params.recipientRole || params.recipient_role;
   if (!recipientRole) {
-    if (recipientAgent.includes('orchestrator')) {
+    if (recipientAgent.includes('coordinator')) {
+      recipientRole = 'coordinator';
+    } else if (recipientAgent.includes('orchestrator')) {
       recipientRole = 'orchestrator';
     } else if (recipientAgent.includes('analyst')) {
       recipientRole = 'analyst';
@@ -188,18 +200,28 @@ function recordInterAgentEvent(params) {
     }
   }
 
-  const rawMessage = params.message || `${canonicalClass} from ${senderAgent} to ${recipientAgent}`;
+  const rawMessage = params.content || params.message || `${canonicalClass} from ${senderAgent} to ${recipientAgent}`;
   const message = redactSecrets(rawMessage);
   const executionStage = params.executionStage || params.stage || 'QUEUED';
 
   const correlationId = params.correlationId || params.taskId;
   const causationId = params.causationId || null;
 
-  const sanitizedPayload = sanitizeAndBoundPayload(params.payload);
+  let finalPayload = params.payload;
+  if (params.decisionExplanation) {
+    if (finalPayload && typeof finalPayload === 'object' && !Array.isArray(finalPayload)) {
+      finalPayload = { ...finalPayload, decisionExplanation: params.decisionExplanation };
+    } else {
+      finalPayload = { raw: finalPayload, decisionExplanation: params.decisionExplanation };
+    }
+  }
+
+  const sanitizedPayload = sanitizeAndBoundPayload(finalPayload);
 
   const eventRecord = addInterAgentEvent({
     taskId: params.taskId,
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion: validated.schemaVersion,
+    eventId: params.messageId || params.eventId || null,
     eventType: rawEventType,
     canonicalClass,
     senderAgent,
@@ -208,10 +230,14 @@ function recordInterAgentEvent(params) {
     recipientRole,
     message,
     payload: sanitizedPayload,
+    decisionExplanation: params.decisionExplanation || null,
     artifacts: params.artifactReferences || params.artifacts || null,
     correlationId,
     causationId,
-    executionStage
+    executionStage,
+    revisionRound: params.revisionRound ?? params.revision_round ?? 1,
+    contractHash: params.contractHash || params.contract_hash || null,
+    executionId: params.executionId || params.execution_id || null
   });
 
   // Broadcast to live SSE stream listeners
@@ -223,6 +249,7 @@ function recordInterAgentEvent(params) {
 
 module.exports = {
   SCHEMA_VERSION,
+  SCHEMA_VERSION_1_1,
   EVENT_CLASSES,
   EVENT_TYPES,
   LEGACY_TYPE_MAP,

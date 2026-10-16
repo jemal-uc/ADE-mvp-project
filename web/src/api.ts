@@ -45,6 +45,26 @@ export interface TaskRecord {
     message: string;
   } | null;
   logPath?: string | null;
+  revisionCount?: number;
+  maxRevisions?: number;
+  contract?: any;
+  scope?: any;
+  analystVerification?: {
+    taskId: string;
+    verdict: 'ALIGNED' | 'MISMATCH' | 'INSUFFICIENT_EVIDENCE' | string;
+    aligned: boolean;
+    decisionExplanation: {
+      summary: string;
+      rationale: string;
+      evidence: string[];
+      confidenceScore: number;
+    };
+    criteriaEvaluations?: Array<{
+      criterion: string;
+      satisfied: boolean;
+      evidence: string;
+    }>;
+  } | null;
   events?: Array<{
     id: number;
     taskId: string;
@@ -162,7 +182,18 @@ export interface InterAgentEvent {
   sourceAgent: string;
   targetAgent: string;
   message?: string;
+  content?: string;
+  messageId?: string;
+  revisionRound?: number;
+  contractHash?: string | null;
+  executionId?: string | null;
   payload?: any;
+  decisionExplanation?: {
+    summary: string;
+    rationale: string;
+    evidence: string[];
+    confidenceScore: number;
+  } | null;
   artifactReferences?: ArtifactReference[];
   correlationId?: string;
   causationId?: string | null;
@@ -533,6 +564,7 @@ export async function fetchInterAgentEvents(
     after?: number;
     stage?: string;
     eventType?: string;
+    revisionRound?: number;
     limit?: number;
     offset?: number;
   }
@@ -545,6 +577,7 @@ export async function fetchInterAgentEvents(
   if (options?.after !== undefined) query.set('after', String(options.after));
   if (options?.stage) query.set('stage', options.stage);
   if (options?.eventType) query.set('eventType', options.eventType);
+  if (options?.revisionRound !== undefined) query.set('revisionRound', String(options.revisionRound));
   if (options?.limit !== undefined) query.set('limit', String(options.limit));
   if (options?.offset !== undefined) query.set('offset', String(options.offset));
 
@@ -552,6 +585,34 @@ export async function fetchInterAgentEvents(
   const url = `/api/tasks/${encodeURIComponent(taskId)}/inter-agent-events${qs ? `?${qs}` : ''}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to load inter-agent events.');
+  return res.json();
+}
+
+export async function requestHumanReview(taskId: string, reason?: string): Promise<{ success: boolean; status: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/request-review`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ reason })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to request human review.');
+  }
+  return res.json();
+}
+
+export async function pauseRevisions(taskId: string, reason?: string): Promise<{ success: boolean; status: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/pause-revisions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ reason })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to pause revisions.');
+  }
   return res.json();
 }
 

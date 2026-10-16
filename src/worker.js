@@ -56,7 +56,7 @@ STRICT EXECUTION BOUNDARIES:
     AGY_EXE,
     args,
     workspacePath,
-    { timeoutMs }
+    { timeoutMs, onSpawn: options.onSpawn }
   );
 
   return {
@@ -65,6 +65,8 @@ STRICT EXECUTION BOUNDARIES:
     exitCode: result.code,
     durationMs: result.durationMs,
     timedOut: result.timedOut,
+    classification: result.classification || (result.timedOut ? 'TIMEOUT' : 'STANDARD'),
+    pid: result.pid,
     stdoutPreview: result.stdout.substring(0, 500),
     rawOutput: result.stdout,
     error: result.stderr
