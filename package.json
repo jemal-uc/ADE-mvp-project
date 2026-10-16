@@ -1,0 +1,26 @@
+{
+  "name": "ade-orchestrator",
+  "version": "1.0.0",
+  "description": "Cross-Provider Multi-Agent Orchestrator (OpenAI Codex + Google Antigravity) for Ferret ADE",
+  "main": "src/orchestrator.js",
+  "bin": {
+    "ade-orchestrator": "./bin/orchestrate.js"
+  },
+  "scripts": {
+    "orchestrate": "node ./bin/orchestrate.js",
+    "test": "node ./test/run-acceptance-tests.js",
+    "test:acceptance": "node ./test/run-acceptance-tests.js"
+  },
+  "keywords": [
+    "multi-agent",
+    "orchestration",
+    "codex",
+    "antigravity",
+    "ferret-ade"
+  ],
+  "author": "Ferret ADE Multi-Agent Systems",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
