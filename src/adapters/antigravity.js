@@ -14,6 +14,8 @@ class AntigravityAdapter extends BaseAgentAdapter {
       id: 'antigravity',
       name: 'Google Antigravity CLI',
       provider: 'Google',
+      model: 'gemini-2.5-pro',
+      capabilities: ['code-generation', 'file-editing', 'syntax-correction'],
       executable: AGY_EXE,
       supportedRoles: ['implementer'],
       description: 'Google Antigravity CLI executing code modifications under hardened least-privilege permissions.'

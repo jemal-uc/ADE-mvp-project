@@ -15,6 +15,8 @@ class CodexAdapter extends BaseAgentAdapter {
       id: 'codex',
       name: 'OpenAI Codex CLI',
       provider: 'OpenAI',
+      model: 'o3-mini / gpt-4o',
+      capabilities: ['planning', 'code-generation', 'file-editing', 'diff-review', 'test-analysis'],
       executable: CODEX_EXE,
       supportedRoles: ['orchestrator', 'analyst', 'reviewer'],
       description: 'OpenAI Codex specialized for requirements analysis, contract planning, and QA review.'

@@ -18,6 +18,8 @@ class BaseAgentAdapter {
     this.name = options.name || 'Unknown Agent';
     this.provider = options.provider || 'Generic';
     this.executable = options.executable || '';
+    this.model = options.model || 'Unknown';
+    this.capabilities = options.capabilities || [];
     this.supportedRoles = options.supportedRoles || [];
     this.description = options.description || '';
   }
@@ -51,6 +53,8 @@ class BaseAgentAdapter {
       name: this.name,
       provider: this.provider,
       executable: this.executable,
+      model: this.model,
+      capabilities: this.capabilities,
       supportedRoles: this.supportedRoles,
       description: this.description
     };

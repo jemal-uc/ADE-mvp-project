@@ -3,10 +3,11 @@
  * Manages registered agent adapters, role assignments, readiness audits, and capability validation.
  */
 
+const fs = require('fs');
 const { CodexAdapter } = require('./adapters/codex');
 const { AntigravityAdapter } = require('./adapters/antigravity');
 const { UnsupportedRoleError } = require('./adapters/base');
-const { getAgentRoles, setAgentRole } = require('./db');
+const { getDb, getAgentRoles, setAgentRole } = require('./db');
 
 const VALID_ROLES = ['orchestrator', 'analyst', 'implementer', 'reviewer'];
 
@@ -27,11 +28,53 @@ class AgentRegistry {
 
   async listAgents() {
     const list = [];
+    const currentRoles = this.getRoles();
+    let db = null;
+    try {
+      db = getDb();
+    } catch {}
+
     for (const adapter of this.adapters.values()) {
       const readiness = await adapter.checkReadiness();
+      const executableExists = fs.existsSync(adapter.executable);
+
+      // Determine roles currently assigned to this agent
+      const assignedRoles = Object.entries(currentRoles)
+        .filter(([_, agentId]) => agentId === adapter.id)
+        .map(([role]) => role);
+
+      // Retrieve last task execution result for this agent if available
+      let lastExecution = null;
+      if (db) {
+        try {
+          const row = db.prepare(`
+            SELECT id, status, completed_at, duration_ms
+            FROM tasks
+            WHERE roles_json LIKE ?
+            ORDER BY created_at DESC
+            LIMIT 1
+          `).get(`%${adapter.id}%`);
+          if (row) {
+            lastExecution = {
+              taskId: row.id,
+              status: row.status,
+              completedAt: row.completed_at,
+              durationMs: row.duration_ms
+            };
+          }
+        } catch {}
+      }
+
       list.push({
         ...adapter.toJSON(),
-        readiness
+        cliPath: adapter.executable,
+        executableExists,
+        ready: Boolean(readiness && readiness.ready),
+        version: readiness && readiness.version ? readiness.version : null,
+        authReady: Boolean(readiness && readiness.authReady),
+        readiness,
+        assignedRoles,
+        lastExecution
       });
     }
     return list;

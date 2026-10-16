@@ -58,12 +58,30 @@ export interface TaskRecord {
 export interface AgentInfo {
   id: string;
   name: string;
-  model: string;
-  cliPath: string;
-  version: string;
-  ready: boolean;
-  capabilities: string[];
+  provider?: string;
+  model?: string;
+  cliPath?: string;
+  executable?: string;
+  executableExists?: boolean;
+  version?: string | null;
+  ready?: boolean;
+  authReady?: boolean;
+  capabilities?: string[];
   supportedRoles: string[];
+  assignedRoles?: string[];
+  description?: string;
+  readiness?: {
+    ready: boolean;
+    version?: string | null;
+    authReady?: boolean;
+    reason?: string;
+  };
+  lastExecution?: {
+    taskId: string;
+    status: string;
+    completedAt?: string | null;
+    durationMs?: number | null;
+  } | null;
 }
 
 export interface WorkspaceInfo {
