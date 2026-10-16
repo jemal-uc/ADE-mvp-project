@@ -424,7 +424,7 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
 
                 {/* Primary Message Content */}
                 <div style={{ color: '#fff', fontSize: '0.92rem', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                  {ev.message || (typeof parsedPayload === 'string' ? parsedPayload : 'Communication signal recorded.')}
+                  {ev.message || (typeof parsedPayload === 'string' ? parsedPayload : (parsedPayload?.summary || parsedPayload?.description || parsedPayload?.message || `${classBadge.label} event from ${senderRoleInfo.label}`))}
                 </div>
 
                 {/* Artifact References Chips */}

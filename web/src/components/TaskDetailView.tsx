@@ -101,8 +101,6 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
     ? ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'BLOCKED', 'INTERRUPTED'].includes(task.status)
     : false;
 
-  const currentStepIndex = task ? STEPS.indexOf(task.status) : 0;
-
   const renderDiff = (diffText: string | null | undefined) => {
     if (!diffText || !diffText.trim()) {
       return (
@@ -175,19 +173,34 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
         </div>
       )}
 
-      {/* Stepper Progress Bar */}
+      {/* Stepper Progress Bar (Phase 10.3.1: Accurate Step State Resolution) */}
       <div className="stepper-container">
         {STEPS.map((step, idx) => {
           let statusClass = '';
           if (task) {
             if (task.status === step) {
               statusClass = 'active';
-            } else if (STEPS.indexOf(task.status) > idx || task.status === 'COMPLETED') {
+            } else if (task.status === 'COMPLETED') {
               statusClass = 'completed';
-            } else if (['FAILED', 'TIMED_OUT', 'BLOCKED', 'CANCELLED'].includes(task.status) && idx >= currentStepIndex) {
-              statusClass = 'failed';
+            } else if (step === 'QUEUED') {
+              statusClass = task.status !== 'QUEUED' ? 'completed' : 'active';
+            } else if (step === 'PLANNING') {
+              if (task.status === 'FAILED' && !task.plan) statusClass = 'failed';
+              else if (task.plan || ['IMPLEMENTING', 'TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+            } else if (step === 'IMPLEMENTING') {
+              if (task.status === 'TIMED_OUT' && !task.review) statusClass = 'failed';
+              else if (task.status === 'FAILED' && task.plan && !task.gitDiff && !task.review) statusClass = 'failed';
+              else if (task.gitDiff !== undefined || task.testResults || task.review || ['TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+            } else if (step === 'TESTING') {
+              if (task.status === 'FAILED' && task.testResults && !task.testResults.passed && !task.review) statusClass = 'failed';
+              else if (task.testResults || ['REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+            } else if (step === 'REVIEWING') {
+              if (task.status === 'FAILED' && task.review && !task.review.isApproved) statusClass = 'failed';
+              else if (task.review && task.status === 'COMPLETED') statusClass = 'completed';
             }
           }
+
+          const isLineActive = statusClass === 'completed';
 
           return (
             <React.Fragment key={step}>
@@ -198,7 +211,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
                 <span className="step-label">{step}</span>
               </div>
               {idx < STEPS.length - 1 && (
-                <div className={`stepper-line ${STEPS.indexOf(task?.status || '') > idx ? 'active' : ''}`} />
+                <div className={`stepper-line ${isLineActive ? 'active' : ''}`} />
               )}
             </React.Fragment>
           );

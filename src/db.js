@@ -147,8 +147,16 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_artifacts_task ON task_artifacts(task_id);
   `);
 
-  // Safe schema migrations for existing SQLite databases (Phase 10.3)
+    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1)
   try {
+    const taskCols = db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name);
+    if (!taskCols.includes('contract_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN contract_json TEXT");
+    }
+    if (!taskCols.includes('scope_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN scope_json TEXT");
+    }
+
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
     if (!eventCols.includes('schema_version')) {
       db.exec("ALTER TABLE inter_agent_events ADD COLUMN schema_version TEXT NOT NULL DEFAULT '1.0'");
@@ -293,9 +301,10 @@ function upsertTask(task, db = null) {
       INSERT INTO tasks (
         id, prompt, workspace, test_cmd, status, created_at, updated_at,
         completed_at, duration_ms, roles_json, plan_json, git_diff,
-        test_results_json, review_json, error_json, log_path
+        test_results_json, review_json, error_json, log_path,
+        contract_json, scope_json
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
@@ -314,7 +323,9 @@ function upsertTask(task, db = null) {
       task.testResults ? JSON.stringify(task.testResults) : null,
       task.review ? JSON.stringify(task.review) : null,
       task.error ? JSON.stringify(task.error) : null,
-      task.logPath || null
+      task.logPath || null,
+      task.contract ? JSON.stringify(task.contract) : null,
+      task.scope ? JSON.stringify(task.scope) : null
     );
   } else {
     const update = activeDb.prepare(`
@@ -329,7 +340,9 @@ function upsertTask(task, db = null) {
         test_results_json = COALESCE(?, test_results_json),
         review_json = COALESCE(?, review_json),
         error_json = COALESCE(?, error_json),
-        log_path = COALESCE(?, log_path)
+        log_path = COALESCE(?, log_path),
+        contract_json = COALESCE(?, contract_json),
+        scope_json = COALESCE(?, scope_json)
       WHERE id = ?
     `);
     update.run(
@@ -344,6 +357,8 @@ function upsertTask(task, db = null) {
       task.review ? JSON.stringify(task.review) : null,
       task.error ? JSON.stringify(task.error) : null,
       task.logPath || null,
+      task.contract ? JSON.stringify(task.contract) : null,
+      task.scope ? JSON.stringify(task.scope) : null,
       task.id
     );
   }
@@ -375,7 +390,9 @@ function getTask(id, db = null) {
     testResults: row.test_results_json ? JSON.parse(row.test_results_json) : null,
     review: row.review_json ? JSON.parse(row.review_json) : null,
     error: row.error_json ? JSON.parse(row.error_json) : null,
-    logPath: row.log_path
+    logPath: row.log_path,
+    contract: row.contract_json ? JSON.parse(row.contract_json) : null,
+    scope: row.scope_json ? JSON.parse(row.scope_json) : null
   };
 }
 
