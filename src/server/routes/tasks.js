@@ -7,7 +7,8 @@ const path = require('path');
 const { engine } = require('../../engine');
 const { getTaskEvents, getTask } = require('../../db');
 const { isTerminalState } = require('../../state-machine');
-const { getInterAgentEvents } = require('../../events');
+const { getInterAgentEvents, eventBus } = require('../../events');
+const { getArtifact, listTaskArtifacts } = require('../../artifacts');
 
 async function taskRoutes(fastify, options) {
   /**
@@ -143,7 +144,7 @@ async function taskRoutes(fastify, options) {
 
   /**
    * GET /api/tasks/:id/events
-   * Server-Sent Events (SSE) live execution stream.
+   * Server-Sent Events (SSE) live execution stream with sequence tracking and replay.
    */
   fastify.get('/api/tasks/:id/events', async (req, reply) => {
     const { id } = req.params;
@@ -165,11 +166,23 @@ async function taskRoutes(fastify, options) {
     reply.raw.setHeader('X-Accel-Buffering', 'no');
     reply.raw.flushHeaders();
 
-    // Send historical events first so UI synchronizes state immediately
+    // Check Last-Event-ID header or ?after query parameter for replay
+    const lastEventHeader = req.headers['last-event-id'];
+    const afterParam = req.query ? req.query.after : undefined;
+    const afterSeq = lastEventHeader ? parseInt(lastEventHeader, 10) : (afterParam ? parseInt(afterParam, 10) : 0);
+    const validAfterSeq = Number.isInteger(afterSeq) && afterSeq >= 0 ? afterSeq : 0;
+
+    // Send historical execution state first so UI synchronizes state immediately
     const pastEvents = getTaskEvents(id);
     reply.raw.write(`event: history\ndata: ${JSON.stringify({ taskId: id, events: pastEvents, currentStatus: task.status })}\n\n`);
 
-    // Progress event listener
+    // Replay inter-agent events (either from beginning if fresh connection, or from afterSequence if reconnecting)
+    const replayEvents = getInterAgentEvents(id, { afterSequence: validAfterSeq });
+    for (const ev of replayEvents) {
+      reply.raw.write(`id: ${ev.sequenceNumber}\nevent: inter-agent-event\ndata: ${JSON.stringify(ev)}\n\n`);
+    }
+
+    // Progress event listener (engine pipeline)
     const progressListener = (payload) => {
       if (payload.taskId === id) {
         reply.raw.write(`event: progress\ndata: ${JSON.stringify(payload)}\n\n`);
@@ -187,12 +200,24 @@ async function taskRoutes(fastify, options) {
       }
     };
 
+    // Inter-agent live event listener
+    const interAgentListener = (ev) => {
+      if (ev.taskId === id) {
+        reply.raw.write(`id: ${ev.sequenceNumber}\nevent: inter-agent-event\ndata: ${JSON.stringify(ev)}\n\n`);
+      }
+    };
+
     engine.on('progress', progressListener);
     engine.on('taskCancelled', cancelListener);
+    eventBus.on(`task:${id}`, interAgentListener);
 
     // Heartbeat keepalive every 15 seconds
     const heartbeatTimer = setInterval(() => {
-      reply.raw.write(': keepalive\n\n');
+      try {
+        reply.raw.write(': keepalive\n\n');
+      } catch {
+        // Stream closed
+      }
     }, 15000);
 
     // Clean up on connection close
@@ -200,6 +225,7 @@ async function taskRoutes(fastify, options) {
       clearInterval(heartbeatTimer);
       engine.removeListener('progress', progressListener);
       engine.removeListener('taskCancelled', cancelListener);
+      eventBus.removeListener(`task:${id}`, interAgentListener);
     });
 
     // If task is already in terminal state, inform client
@@ -247,7 +273,7 @@ async function taskRoutes(fastify, options) {
 
   /**
    * GET /api/tasks/:id/inter-agent-events
-   * Retrieves structured agent-to-agent communication events.
+   * Retrieves structured agent-to-agent communication events with pagination and filtering.
    */
   fastify.get('/api/tasks/:id/inter-agent-events', async (req, reply) => {
     const { id } = req.params;
@@ -262,12 +288,96 @@ async function taskRoutes(fastify, options) {
       return;
     }
 
-    const interAgentEvents = getInterAgentEvents(id);
+    const { after, stage, eventType, limit, offset } = req.query || {};
+    const interAgentEvents = getInterAgentEvents(id, {
+      afterSequence: after !== undefined ? Number(after) : undefined,
+      stage,
+      eventType,
+      limit: limit !== undefined ? Number(limit) : undefined,
+      offset: offset !== undefined ? Number(offset) : undefined
+    });
 
     return {
       taskId: id,
+      count: interAgentEvents.length,
       events: interAgentEvents
     };
+  });
+
+  /**
+   * GET /api/tasks/:id/artifacts
+   * Lists artifacts generated during task execution.
+   */
+  fastify.get('/api/tasks/:id/artifacts', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const artifacts = listTaskArtifacts(id);
+    return {
+      taskId: id,
+      count: artifacts.length,
+      artifacts
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/artifacts/:artifactId
+   * Retrieves artifact content and metadata with directory traversal protection.
+   */
+  fastify.get('/api/tasks/:id/artifacts/:artifactId', async (req, reply) => {
+    const { id, artifactId } = req.params;
+    const task = getTask(id);
+
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    try {
+      const artifact = getArtifact(id, artifactId);
+      if (!artifact) {
+        reply.code(404).send({
+          statusCode: 404,
+          error: 'Not Found',
+          message: `Artifact "${artifactId}" not found for task "${id}".`
+        });
+        return;
+      }
+
+      return {
+        taskId: id,
+        artifactId,
+        artifact: artifact.record,
+        content: artifact.content
+      };
+    } catch (err) {
+      if (err.name === 'ArtifactSecurityError') {
+        reply.code(403).send({
+          statusCode: 403,
+          error: 'Forbidden',
+          message: err.message
+        });
+        return;
+      }
+      reply.code(500).send({
+        statusCode: 500,
+        error: 'Internal Server Error',
+        message: err.message
+      });
+    }
   });
 }
 

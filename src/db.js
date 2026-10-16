@@ -107,13 +107,33 @@ function getDb(dbPath = null) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id TEXT NOT NULL,
       event_id TEXT NOT NULL UNIQUE,
+      schema_version TEXT NOT NULL DEFAULT '1.0',
+      sequence_number INTEGER NOT NULL DEFAULT 1,
       timestamp TEXT NOT NULL,
       sender_agent TEXT NOT NULL,
       recipient_agent TEXT NOT NULL,
+      sender_role TEXT NOT NULL DEFAULT 'system',
+      recipient_role TEXT NOT NULL DEFAULT 'all',
       message_type TEXT NOT NULL,
+      message TEXT NOT NULL DEFAULT '',
       payload_json TEXT NOT NULL,
       artifacts_json TEXT,
+      correlation_id TEXT,
+      causation_id TEXT,
+      execution_stage TEXT NOT NULL DEFAULT 'QUEUED',
       status TEXT NOT NULL DEFAULT 'processed',
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS task_artifacts (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      artifact_type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      file_path TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      mime_type TEXT NOT NULL DEFAULT 'text/plain',
+      created_at TEXT NOT NULL,
       FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     );
 
@@ -124,7 +144,38 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_agents_provider ON agents(provider_id);
     CREATE INDEX IF NOT EXISTS idx_agent_events_task ON inter_agent_events(task_id);
     CREATE INDEX IF NOT EXISTS idx_agent_events_time ON inter_agent_events(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_artifacts_task ON task_artifacts(task_id);
   `);
+
+  // Safe schema migrations for existing SQLite databases (Phase 10.3)
+  try {
+    const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
+    if (!eventCols.includes('schema_version')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN schema_version TEXT NOT NULL DEFAULT '1.0'");
+    }
+    if (!eventCols.includes('sequence_number')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN sequence_number INTEGER NOT NULL DEFAULT 1");
+    }
+    if (!eventCols.includes('sender_role')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN sender_role TEXT NOT NULL DEFAULT 'system'");
+    }
+    if (!eventCols.includes('recipient_role')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN recipient_role TEXT NOT NULL DEFAULT 'all'");
+    }
+    if (!eventCols.includes('message')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN message TEXT NOT NULL DEFAULT ''");
+    }
+    if (!eventCols.includes('correlation_id')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN correlation_id TEXT");
+    }
+    if (!eventCols.includes('causation_id')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN causation_id TEXT");
+    }
+    if (!eventCols.includes('execution_stage')) {
+      db.exec("ALTER TABLE inter_agent_events ADD COLUMN execution_stage TEXT NOT NULL DEFAULT 'QUEUED'");
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS idx_agent_events_seq ON inter_agent_events(task_id, sequence_number)");
+  } catch {}
 
   // Default agent roles if not yet seeded
   const existingRoles = db.prepare('SELECT COUNT(*) as count FROM agent_roles').get();
@@ -828,7 +879,17 @@ function deleteDbAgent(id, db = null) {
 function addInterAgentEvent(event, db = null) {
   const activeDb = db || getDb();
   const now = new Date().toISOString();
+  const taskId = event.taskId || event.task_id;
   const eventId = event.eventId || `evt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+  // Determine monotonic sequence number for this task atomically
+  let sequenceNumber = event.sequenceNumber || event.sequence_number;
+  if (!sequenceNumber) {
+    const seqRow = activeDb.prepare(
+      'SELECT COALESCE(MAX(sequence_number), 0) + 1 AS next_seq FROM inter_agent_events WHERE task_id = ?'
+    ).get(taskId);
+    sequenceNumber = seqRow ? seqRow.next_seq : 1;
+  }
 
   // Bound payload size to prevent excessive storage (32KB max per event)
   let payloadStr = '{}';
@@ -843,57 +904,118 @@ function addInterAgentEvent(event, db = null) {
   }
 
   const artifactsStr = event.artifacts ? JSON.stringify(event.artifacts) : (event.artifacts_json || null);
+  const eventType = event.eventType || event.event_type || event.messageType || event.message_type || event.type || 'SYSTEM_EVENT';
+  const senderAgent = event.senderAgentId || event.senderAgent || event.sourceAgent || event.source_agent || event.sender || 'orchestrator';
+  const recipientAgent = event.recipientAgentId || event.recipientAgent || event.targetAgent || event.target_agent || event.recipient || 'all';
+  const senderRole = event.senderRole || event.sender_role || 'system';
+  const recipientRole = event.recipientRole || event.recipient_role || 'all';
+  const message = event.message || '';
+  const schemaVersion = event.schemaVersion || event.schema_version || '1.0';
+  const correlationId = event.correlationId || event.correlation_id || taskId;
+  const causationId = event.causationId || event.causation_id || null;
+  const executionStage = event.executionStage || event.execution_stage || 'QUEUED';
+  const eventTimestamp = event.timestamp || event.created_at || now;
 
   const stmt = activeDb.prepare(`
     INSERT INTO inter_agent_events (
-      task_id, event_id, timestamp, sender_agent, recipient_agent,
-      message_type, payload_json, artifacts_json, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      task_id, event_id, schema_version, sequence_number, timestamp,
+      sender_agent, recipient_agent, sender_role, recipient_role,
+      message_type, message, payload_json, artifacts_json,
+      correlation_id, causation_id, execution_stage, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-
-  const eventType = event.eventType || event.event_type || event.messageType || event.message_type || event.type || 'EVENT';
-  const senderAgent = event.sourceAgent || event.source_agent || event.senderAgent || event.sender || 'system';
-  const recipientAgent = event.targetAgent || event.target_agent || event.recipientAgent || event.recipient || 'all';
-  const taskId = event.taskId || event.task_id;
-  const eventTimestamp = event.timestamp || event.created_at || now;
 
   stmt.run(
     taskId,
     eventId,
+    schemaVersion,
+    sequenceNumber,
     eventTimestamp,
     senderAgent,
     recipientAgent,
+    senderRole,
+    recipientRole,
     eventType,
+    message,
     payloadStr,
     artifactsStr,
+    correlationId,
+    causationId,
+    executionStage,
     event.status || 'processed'
   );
 
   return {
     id: eventId,
     eventId,
+    event_id: eventId,
+    schemaVersion,
+    schema_version: schemaVersion,
     taskId,
     task_id: taskId,
+    sequenceNumber,
+    sequence_number: sequenceNumber,
     timestamp: eventTimestamp,
     created_at: eventTimestamp,
-    messageType: eventType,
-    eventType,
-    event_type: eventType,
+    senderAgentId: senderAgent,
     senderAgent,
     sourceAgent: senderAgent,
     source_agent: senderAgent,
+    recipientAgentId: recipientAgent,
     recipientAgent,
     targetAgent: recipientAgent,
     target_agent: recipientAgent,
-    payload: event.payload
+    senderRole,
+    sender_role: senderRole,
+    recipientRole,
+    recipient_role: recipientRole,
+    eventType,
+    messageType: eventType,
+    event_type: eventType,
+    message,
+    payload: event.payload,
+    artifactReferences: event.artifacts || null,
+    artifacts: event.artifacts || null,
+    correlationId,
+    correlation_id: correlationId,
+    causationId,
+    causation_id: causationId,
+    executionStage,
+    execution_stage: executionStage,
+    status: event.status || 'processed'
   };
 }
 
-function getInterAgentEvents(taskId, db = null) {
+function getInterAgentEvents(taskId, options = {}, db = null) {
   const activeDb = db || getDb();
-  const rows = activeDb.prepare(`
-    SELECT * FROM inter_agent_events WHERE task_id = ? ORDER BY id ASC
-  `).all(taskId);
+  let query = 'SELECT * FROM inter_agent_events WHERE task_id = ?';
+  const params = [taskId];
+
+  if (options && options.afterSequence !== undefined && options.afterSequence !== null) {
+    query += ' AND sequence_number > ?';
+    params.push(Number(options.afterSequence));
+  }
+  if (options && options.stage) {
+    query += ' AND execution_stage = ?';
+    params.push(String(options.stage));
+  }
+  if (options && options.eventType) {
+    query += ' AND message_type = ?';
+    params.push(String(options.eventType));
+  }
+
+  query += ' ORDER BY sequence_number ASC, id ASC';
+
+  if (options && options.limit) {
+    query += ' LIMIT ?';
+    params.push(Math.min(Number(options.limit), 1000));
+    if (options.offset) {
+      query += ' OFFSET ?';
+      params.push(Number(options.offset));
+    }
+  }
+
+  const rows = activeDb.prepare(query).all(...params);
 
   return rows.map((r) => {
     let parsedPayload = r.payload_json;
@@ -901,27 +1023,120 @@ function getInterAgentEvents(taskId, db = null) {
       parsedPayload = JSON.parse(r.payload_json);
     } catch {}
 
+    let parsedArtifacts = null;
+    if (r.artifacts_json) {
+      try {
+        parsedArtifacts = JSON.parse(r.artifacts_json);
+      } catch {}
+    }
+
     return {
       id: r.id,
+      eventId: r.event_id,
+      event_id: r.event_id,
+      schemaVersion: r.schema_version || '1.0',
+      schema_version: r.schema_version || '1.0',
       taskId: r.task_id,
       task_id: r.task_id,
-      eventId: r.event_id,
+      sequenceNumber: r.sequence_number || r.id,
+      sequence_number: r.sequence_number || r.id,
       timestamp: r.timestamp,
       created_at: r.timestamp,
+      senderAgentId: r.sender_agent,
       senderAgent: r.sender_agent,
       sourceAgent: r.sender_agent,
       source_agent: r.sender_agent,
+      recipientAgentId: r.recipient_agent,
       recipientAgent: r.recipient_agent,
       targetAgent: r.recipient_agent,
       target_agent: r.recipient_agent,
-      messageType: r.message_type,
+      senderRole: r.sender_role || 'system',
+      sender_role: r.sender_role || 'system',
+      recipientRole: r.recipient_role || 'all',
+      recipient_role: r.recipient_role || 'all',
       eventType: r.message_type,
+      messageType: r.message_type,
       event_type: r.message_type,
+      message: r.message || '',
       payload: parsedPayload,
-      artifacts: r.artifacts_json ? JSON.parse(r.artifacts_json) : null,
+      artifactReferences: parsedArtifacts,
+      artifacts: parsedArtifacts,
+      correlationId: r.correlation_id || r.task_id,
+      correlation_id: r.correlation_id || r.task_id,
+      causationId: r.causation_id || null,
+      causation_id: r.causation_id || null,
+      executionStage: r.execution_stage || 'QUEUED',
+      execution_stage: r.execution_stage || 'QUEUED',
       status: r.status
     };
   });
+}
+
+// =========================================================================
+// TASK ARTIFACT PERSISTENCE
+// =========================================================================
+
+function saveTaskArtifact(artifact, db = null) {
+  const activeDb = db || getDb();
+  const id = artifact.id || `art_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const now = new Date().toISOString();
+
+  const stmt = activeDb.prepare(`
+    INSERT INTO task_artifacts (id, task_id, artifact_type, name, file_path, size_bytes, mime_type, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      artifact_type = excluded.artifact_type,
+      name = excluded.name,
+      file_path = excluded.file_path,
+      size_bytes = excluded.size_bytes,
+      mime_type = excluded.mime_type
+  `);
+
+  stmt.run(
+    id,
+    artifact.taskId || artifact.task_id,
+    artifact.artifactType || artifact.type || 'file',
+    artifact.name,
+    artifact.filePath || artifact.path,
+    artifact.sizeBytes || artifact.size || 0,
+    artifact.mimeType || 'text/plain',
+    artifact.createdAt || now
+  );
+
+  return getTaskArtifact(id, activeDb);
+}
+
+function getTaskArtifact(id, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM task_artifacts WHERE id = ?').get(id);
+  if (!row) return null;
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    task_id: row.task_id,
+    artifactType: row.artifact_type,
+    name: row.name,
+    filePath: row.file_path,
+    sizeBytes: row.size_bytes,
+    mimeType: row.mime_type,
+    createdAt: row.created_at
+  };
+}
+
+function listTaskArtifacts(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM task_artifacts WHERE task_id = ? ORDER BY created_at ASC').all(taskId);
+  return rows.map((row) => ({
+    id: row.id,
+    taskId: row.task_id,
+    task_id: row.task_id,
+    artifactType: row.artifact_type,
+    name: row.name,
+    filePath: row.file_path,
+    sizeBytes: row.size_bytes,
+    mimeType: row.mime_type,
+    createdAt: row.created_at
+  }));
 }
 
 module.exports = {
@@ -955,5 +1170,9 @@ module.exports = {
   deleteDbAgent,
   // Inter-agent events
   addInterAgentEvent,
-  getInterAgentEvents
+  getInterAgentEvents,
+  // Artifacts
+  saveTaskArtifact,
+  getTaskArtifact,
+  listTaskArtifacts
 };

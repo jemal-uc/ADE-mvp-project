@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { TaskRecord, InterAgentEvent } from '../api';
 import { fetchTaskDetail, cancelTask, subscribeToTaskEvents, fetchInterAgentEvents } from '../api';
+import { InterAgentConversationView } from './InterAgentConversationView';
 
 interface TaskDetailViewProps {
   taskId: string;
@@ -13,7 +14,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [interAgentEvents, setInterAgentEvents] = useState<InterAgentEvent[]>([]);
-  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'tests' | 'review' | 'raw'>('stream');
+  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'tests' | 'review' | 'raw'>('feed');
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -50,6 +51,17 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
         ]);
         // Refresh full task record on stage progress
         fetchTaskDetail(taskId).then((r) => setTask(r.task)).catch(() => {});
+      },
+      onInterAgentEvent: (newEvent) => {
+        setInterAgentEvents((prev) => {
+          const newId = newEvent.sequenceNumber || newEvent.id;
+          if (prev.some((e) => (e.sequenceNumber || e.id) === newId)) {
+            return prev;
+          }
+          const updated = [...prev, newEvent];
+          updated.sort((a, b) => (a.sequenceNumber || a.id) - (b.sequenceNumber || b.id));
+          return updated;
+        });
       },
       onCancelled: () => {
         fetchTaskDetail(taskId).then((r) => setTask(r.task)).catch(() => {});
@@ -273,95 +285,12 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
       )}
 
       {activeTab === 'feed' && (
-        <div className="card">
-          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>Inter-Agent Communication & Delegation Feed</span>
-            <button
-              className="btn btn-secondary"
-              style={{ fontSize: '0.78rem', padding: '0.25rem 0.65rem' }}
-              onClick={() => fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {})}
-            >
-              ↻ Refresh Feed
-            </button>
-          </div>
-
-          {interAgentEvents.length === 0 ? (
-            <div style={{ color: 'var(--text-muted)', padding: '2.5rem', textAlign: 'center' }}>
-              No inter-agent communication events recorded yet.
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1rem' }}>
-              {interAgentEvents.map((ev) => {
-                let parsedPayload = ev.payload;
-                if (typeof ev.payload === 'string') {
-                  try {
-                    parsedPayload = JSON.parse(ev.payload);
-                  } catch {
-                    parsedPayload = ev.payload;
-                  }
-                }
-
-                let badgeColor = '#3b82f6';
-                if (ev.event_type.includes('APPROVED')) badgeColor = '#10b981';
-                else if (ev.event_type.includes('REJECTED') || ev.event_type.includes('ERROR')) badgeColor = '#ef4444';
-                else if (ev.event_type.includes('PLAN')) badgeColor = '#8b5cf6';
-                else if (ev.event_type.includes('IMPLEMENTATION')) badgeColor = '#f59e0b';
-
-                return (
-                  <div
-                    key={ev.id}
-                    style={{
-                      padding: '1rem',
-                      backgroundColor: 'var(--bg-secondary)',
-                      borderRadius: '8px',
-                      border: '1px solid var(--border-color)'
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span
-                          className="badge"
-                          style={{ backgroundColor: `${badgeColor}22`, color: badgeColor, border: `1px solid ${badgeColor}`, fontSize: '0.75rem' }}
-                        >
-                          {ev.event_type}
-                        </span>
-                        <span style={{ fontSize: '0.85rem', color: '#fff', fontWeight: 600 }}>
-                          <code>{ev.source_agent}</code> → <code>{ev.target_agent}</code>
-                        </span>
-                      </div>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        {new Date(ev.created_at).toLocaleTimeString()} ({new Date(ev.created_at).toLocaleDateString()})
-                      </span>
-                    </div>
-
-                    {parsedPayload && (
-                      <details style={{ marginTop: '0.5rem' }}>
-                        <summary style={{ fontSize: '0.78rem', color: 'var(--accent-cyan)', cursor: 'pointer' }}>
-                          View Payload Data
-                        </summary>
-                        <pre
-                          style={{
-                            marginTop: '0.5rem',
-                            padding: '0.75rem',
-                            backgroundColor: '#050811',
-                            borderRadius: '4px',
-                            border: '1px solid var(--border-subtle)',
-                            color: '#94a3b8',
-                            fontSize: '0.75rem',
-                            maxHeight: '200px',
-                            overflowY: 'auto'
-                          }}
-                        >
-                          {typeof parsedPayload === 'object' ? JSON.stringify(parsedPayload, null, 2) : String(parsedPayload)}
-                        </pre>
-                      </details>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <InterAgentConversationView
+          taskId={taskId}
+          events={interAgentEvents}
+          isLive={!isTerminal}
+          onRefresh={() => fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {})}
+        />
       )}
 
       {activeTab === 'plan' && (

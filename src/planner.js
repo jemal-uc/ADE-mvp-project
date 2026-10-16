@@ -65,7 +65,7 @@ CRITICAL RULES:
 4. Do NOT instruct the worker to run terminal commands, shell commands, or test runners. Focus instructions strictly on the file edits to make in the target file. Testing is executed separately by the orchestrator.`;
 
   const args = ['exec', '--sandbox', 'workspace-write'];
-  if (options.model) {
+  if (options.model && !options.model.includes(' / ')) {
     args.push('-m', options.model);
   }
   args.push(systemPrompt);

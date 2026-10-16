@@ -30,8 +30,10 @@ CRITICAL: Do NOT execute shell commands or test runners in the terminal. Apply f
 
   // Explicit safety: Never pass --dangerously-skip-permissions
   const args = [];
-  if (options.model) {
-    args.push('--model', options.model);
+  if (options.model && !options.model.includes(' / ')) {
+    let model = options.model;
+    if (model === 'gemini-2.5-pro') model = 'gemini-3.8-flash-high';
+    args.push('--model', model);
   }
   args.push('-p', workerPrompt);
 

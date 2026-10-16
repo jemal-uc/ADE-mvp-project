@@ -143,14 +143,57 @@ export interface ModelInfo {
   discovered_at: string;
 }
 
+export interface ArtifactReference {
+  id: string;
+  type: string;
+  name: string;
+  path?: string;
+  sizeBytes?: number;
+  mimeType?: string;
+}
+
 export interface InterAgentEvent {
   id: number;
-  task_id: string;
-  event_type: string;
-  source_agent: string;
-  target_agent: string;
-  payload: any;
-  created_at: string;
+  taskId: string;
+  sequenceNumber: number;
+  eventType: string;
+  senderRole: string;
+  recipientRole?: string | null;
+  sourceAgent: string;
+  targetAgent: string;
+  message?: string;
+  payload?: any;
+  artifactReferences?: ArtifactReference[];
+  correlationId?: string;
+  causationId?: string | null;
+  executionStage?: string | null;
+  schemaVersion?: string;
+  createdAt: string;
+
+  // Backward compatibility alias properties
+  task_id?: string;
+  event_type?: string;
+  source_agent?: string;
+  target_agent?: string;
+  created_at?: string;
+}
+
+export interface TaskArtifact {
+  id: string;
+  taskId: string;
+  artifactType: string;
+  name: string;
+  filePath: string;
+  sizeBytes: number;
+  mimeType: string;
+  createdAt: string;
+}
+
+export interface ArtifactDetail {
+  taskId: string;
+  artifactId: string;
+  artifact: TaskArtifact;
+  content: string;
 }
 
 async function getHeaders(): Promise<HeadersInit> {
@@ -312,36 +355,44 @@ export function subscribeToTaskEvents(
     onProgress?: (event: any) => void;
     onCancelled?: (data: any) => void;
     onTerminal?: (data: any) => void;
+    onInterAgentEvent?: (event: InterAgentEvent) => void;
     onError?: (err: any) => void;
   }
 ): () => void {
   const eventSource = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/events`);
 
-  eventSource.addEventListener('history', (e) => {
+  eventSource.addEventListener('history', (e: MessageEvent) => {
     try {
       const data = JSON.parse(e.data);
       callbacks.onHistory?.(data.events, data.currentStatus);
     } catch {}
   });
 
-  eventSource.addEventListener('progress', (e) => {
+  eventSource.addEventListener('progress', (e: MessageEvent) => {
     try {
       const data = JSON.parse(e.data);
       callbacks.onProgress?.(data);
     } catch {}
   });
 
-  eventSource.addEventListener('cancelled', (e) => {
+  eventSource.addEventListener('cancelled', (e: MessageEvent) => {
     try {
       const data = JSON.parse(e.data);
       callbacks.onCancelled?.(data);
     } catch {}
   });
 
-  eventSource.addEventListener('terminal', (e) => {
+  eventSource.addEventListener('terminal', (e: MessageEvent) => {
     try {
       const data = JSON.parse(e.data);
       callbacks.onTerminal?.(data);
+    } catch {}
+  });
+
+  eventSource.addEventListener('inter-agent-event', (e: MessageEvent) => {
+    try {
+      const data = JSON.parse(e.data);
+      callbacks.onInterAgentEvent?.(data);
     } catch {}
   });
 
@@ -476,11 +527,46 @@ export async function deleteAgent(id: string): Promise<{ success: boolean; delet
   return res.json();
 }
 
-export async function fetchInterAgentEvents(taskId: string): Promise<{
+export async function fetchInterAgentEvents(
+  taskId: string,
+  options?: {
+    after?: number;
+    stage?: string;
+    eventType?: string;
+    limit?: number;
+    offset?: number;
+  }
+): Promise<{
   taskId: string;
+  count: number;
   events: InterAgentEvent[];
 }> {
-  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/inter-agent-events`);
+  const query = new URLSearchParams();
+  if (options?.after !== undefined) query.set('after', String(options.after));
+  if (options?.stage) query.set('stage', options.stage);
+  if (options?.eventType) query.set('eventType', options.eventType);
+  if (options?.limit !== undefined) query.set('limit', String(options.limit));
+  if (options?.offset !== undefined) query.set('offset', String(options.offset));
+
+  const qs = query.toString();
+  const url = `/api/tasks/${encodeURIComponent(taskId)}/inter-agent-events${qs ? `?${qs}` : ''}`;
+  const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to load inter-agent events.');
+  return res.json();
+}
+
+export async function fetchTaskArtifacts(taskId: string): Promise<{
+  taskId: string;
+  count: number;
+  artifacts: TaskArtifact[];
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/artifacts`);
+  if (!res.ok) throw new Error('Failed to load task artifacts.');
+  return res.json();
+}
+
+export async function fetchTaskArtifact(taskId: string, artifactId: string): Promise<ArtifactDetail> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/artifacts/${encodeURIComponent(artifactId)}`);
+  if (!res.ok) throw new Error('Failed to load artifact detail.');
   return res.json();
 }

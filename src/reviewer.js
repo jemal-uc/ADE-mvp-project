@@ -53,7 +53,7 @@ Return ONLY a valid JSON object adhering to this schema:
 Return raw JSON only without markdown formatting.`;
 
   const args = ['exec', '--sandbox', 'workspace-write'];
-  if (options.model) {
+  if (options.model && !options.model.includes(' / ')) {
     args.push('-m', options.model);
   }
   args.push(qaPrompt);

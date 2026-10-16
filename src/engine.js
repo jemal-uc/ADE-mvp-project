@@ -22,7 +22,8 @@ const {
   addTaskEvent,
   getTaskEvents
 } = require('./db');
-const { recordInterAgentEvent, EVENT_TYPES } = require('./events');
+const { recordInterAgentEvent, EVENT_TYPES, EVENT_CLASSES } = require('./events');
+const { saveArtifact } = require('./artifacts');
 
 class OrchestrationEngine extends EventEmitter {
   constructor(registry = defaultRegistry) {
@@ -82,9 +83,15 @@ class OrchestrationEngine extends EventEmitter {
       recordInterAgentEvent({
         taskId,
         eventType: EVENT_TYPES.TASK_ASSIGNED,
-        sourceAgent: 'user_or_system',
+        senderAgentId: 'user',
+        sourceAgent: 'user',
+        senderRole: 'user',
+        recipientAgentId: 'orchestrator',
         targetAgent: 'orchestrator',
-        payload: { prompt: validated.taskPrompt, roles: validated.roles }
+        recipientRole: 'orchestrator',
+        message: 'Task submitted by user to orchestrator',
+        payload: { prompt: validated.taskPrompt, roles: validated.roles },
+        executionStage: TASK_STATES.QUEUED
       });
     } catch {}
     this.emit('taskCreated', { taskId, task: taskRecord });
@@ -146,6 +153,21 @@ class OrchestrationEngine extends EventEmitter {
     });
 
     addTaskEvent(taskId, TASK_STATES.CANCELLED, reason);
+    try {
+      recordInterAgentEvent({
+        taskId,
+        eventType: EVENT_CLASSES.SYSTEM_EVENT,
+        senderAgentId: 'orchestrator',
+        sourceAgent: 'orchestrator',
+        senderRole: 'orchestrator',
+        recipientAgentId: 'all',
+        targetAgent: 'all',
+        recipientRole: 'all',
+        message: `Task cancelled by orchestrator: ${reason}`,
+        payload: { reason, status: TASK_STATES.CANCELLED },
+        executionStage: TASK_STATES.CANCELLED
+      });
+    } catch {}
     this.emit('taskCancelled', { taskId, reason });
     this.activeExecutions.delete(taskId);
 
@@ -183,6 +205,24 @@ class OrchestrationEngine extends EventEmitter {
       this.emit('progress', { taskId, stage, message, data, timestamp: new Date().toISOString() });
     };
 
+    let lastEventId = null;
+    const recordEvent = (params) => {
+      try {
+        const rec = recordInterAgentEvent({
+          ...params,
+          taskId,
+          causationId: params.causationId || lastEventId,
+          correlationId: taskId
+        });
+        if (rec && rec.eventId) {
+          lastEventId = rec.eventId;
+        }
+        return rec;
+      } catch (err) {
+        return null;
+      }
+    };
+
     const logger = new AuditLogger(task.workspace, taskId);
     const timeouts = options.timeouts || task.timeouts || {};
     const roles = task.roles || this.registry.getRoles();
@@ -198,15 +238,16 @@ class OrchestrationEngine extends EventEmitter {
       validateTransition(task.status, TASK_STATES.PLANNING);
       upsertTask({ id: taskId, status: TASK_STATES.PLANNING });
       emitEvent(TASK_STATES.PLANNING, `Planning task with analyst agent: ${analystAgent.name}...`);
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: EVENT_TYPES.DELEGATION_REQUESTED,
-          sourceAgent: 'orchestrator',
-          targetAgent: analystAgent.id,
-          payload: { role: 'analyst', prompt: task.prompt }
-        });
-      } catch {}
+      recordEvent({
+        eventType: EVENT_TYPES.DELEGATION_REQUESTED,
+        senderAgentId: 'orchestrator',
+        senderRole: 'orchestrator',
+        recipientAgentId: analystAgent.id,
+        recipientRole: 'analyst',
+        message: `Orchestrator delegated task analysis to ${analystAgent.name}`,
+        payload: { role: 'analyst', prompt: task.prompt },
+        executionStage: TASK_STATES.PLANNING
+      });
 
       const planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
         timeoutMs: timeouts.planning,
@@ -224,15 +265,30 @@ class OrchestrationEngine extends EventEmitter {
         taskPlan: planResult.taskPlan,
         validatedTargetFile
       });
+
+      let planArtifact = null;
       try {
-        recordInterAgentEvent({
+        planArtifact = saveArtifact({
           taskId,
-          eventType: EVENT_TYPES.PLAN_SUBMITTED,
-          sourceAgent: analystAgent.id,
-          targetAgent: 'orchestrator',
-          payload: planResult.taskPlan
+          artifactType: 'plan',
+          name: 'task-plan.json',
+          content: JSON.stringify(planResult.taskPlan, null, 2),
+          mimeType: 'application/json'
         });
       } catch {}
+
+      recordEvent({
+        eventType: EVENT_TYPES.PLAN_SUBMITTED,
+        senderAgentId: analystAgent.id,
+        senderRole: 'analyst',
+        recipientAgentId: 'orchestrator',
+        recipientRole: 'orchestrator',
+        message: `Analyst submitted task plan for ${planResult.taskPlan.targetFile} (${planResult.taskPlan.acceptanceCriteria.length} criteria)`,
+        payload: planResult.taskPlan,
+        artifactReferences: planArtifact ? [planArtifact] : null,
+        executionStage: TASK_STATES.PLANNING
+      });
+
       emitEvent(
         TASK_STATES.PLANNING,
         `Task plan generated by ${analystAgent.name} (Target: ${planResult.taskPlan.targetFile}, Criteria: ${planResult.taskPlan.acceptanceCriteria.length})`,
@@ -248,18 +304,19 @@ class OrchestrationEngine extends EventEmitter {
       validateTransition(TASK_STATES.PLANNING, TASK_STATES.IMPLEMENTING);
       upsertTask({ id: taskId, status: TASK_STATES.IMPLEMENTING });
       emitEvent(TASK_STATES.IMPLEMENTING, `Executing code implementation with worker agent: ${workerAgent.name}...`);
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: EVENT_TYPES.IMPLEMENTATION_REQUESTED,
-          sourceAgent: 'orchestrator',
-          targetAgent: workerAgent.id,
-          payload: {
-            targetFile: planResult.taskPlan.targetFile,
-            instructions: planResult.taskPlan.implementationInstructions
-          }
-        });
-      } catch {}
+      recordEvent({
+        eventType: EVENT_TYPES.IMPLEMENTATION_REQUESTED,
+        senderAgentId: 'orchestrator',
+        senderRole: 'orchestrator',
+        recipientAgentId: workerAgent.id,
+        recipientRole: 'implementer',
+        message: `Orchestrator delegated code implementation to ${workerAgent.name} (Target: ${planResult.taskPlan.targetFile})`,
+        payload: {
+          targetFile: planResult.taskPlan.targetFile,
+          instructions: planResult.taskPlan.implementationInstructions
+        },
+        executionStage: TASK_STATES.IMPLEMENTING
+      });
 
       const workerResult = await workerAgent.executeWork(
         planResult.taskPlan,
@@ -287,15 +344,36 @@ class OrchestrationEngine extends EventEmitter {
         return this.getTaskStatus(taskId);
       }
 
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: EVENT_TYPES.IMPLEMENTATION_SUBMITTED,
-          sourceAgent: workerAgent.id,
-          targetAgent: 'orchestrator',
-          payload: { exitCode: workerResult.exitCode, durationMs: workerResult.durationMs }
-        });
-      } catch {}
+      recordEvent({
+        eventType: EVENT_TYPES.IMPLEMENTATION_SUBMITTED,
+        senderAgentId: workerAgent.id,
+        senderRole: 'implementer',
+        recipientAgentId: 'orchestrator',
+        recipientRole: 'orchestrator',
+        message: `Worker ${workerAgent.name} finished code implementation (Exit Code: ${workerResult.exitCode}, Duration: ${(workerResult.durationMs / 1000).toFixed(1)}s)`,
+        payload: {
+          exitCode: workerResult.exitCode,
+          durationMs: workerResult.durationMs,
+          timedOut: workerResult.timedOut,
+          stdoutPreview: workerResult.stdoutPreview
+        },
+        executionStage: TASK_STATES.IMPLEMENTING
+      });
+
+      recordEvent({
+        eventType: EVENT_CLASSES.TOOL_ACTIVITY,
+        senderAgentId: workerAgent.id,
+        senderRole: 'implementer',
+        recipientAgentId: 'orchestrator',
+        recipientRole: 'orchestrator',
+        message: `Tool activity: File editing applied to sandboxed target ${planResult.taskPlan.targetFile}`,
+        payload: {
+          targetFile: planResult.taskPlan.targetFile,
+          toolAction: 'file_edit',
+          toolDetails: 'Tool activity: Applied file edits directly to target file within least-privilege sandbox.'
+        },
+        executionStage: TASK_STATES.IMPLEMENTING
+      });
 
       emitEvent(
         TASK_STATES.IMPLEMENTING,
@@ -312,6 +390,36 @@ class OrchestrationEngine extends EventEmitter {
       const telemetry = captureGitTelemetry(task.workspace);
       logger.setPhase('telemetry', telemetry);
       upsertTask({ id: taskId, gitDiff: telemetry.gitDiff });
+
+      let diffArtifact = null;
+      if (telemetry.gitDiff) {
+        try {
+          diffArtifact = saveArtifact({
+            taskId,
+            artifactType: 'diff',
+            name: 'changes.diff',
+            content: telemetry.gitDiff,
+            mimeType: 'text/x-diff'
+          });
+        } catch {}
+      }
+
+      recordEvent({
+        eventType: EVENT_CLASSES.SYSTEM_EVENT,
+        senderAgentId: 'system',
+        senderRole: 'system',
+        recipientAgentId: 'all',
+        recipientRole: 'all',
+        message: telemetry.hasDiff
+          ? `Git diff telemetry captured (${telemetry.gitDiff.length} bytes in changed files)`
+          : 'Warning: No Git diff generated by worker implementation',
+        payload: {
+          hasDiff: telemetry.hasDiff,
+          diffBytes: telemetry.gitDiff ? telemetry.gitDiff.length : 0
+        },
+        artifactReferences: diffArtifact ? [diffArtifact] : null,
+        executionStage: 'TELEMETRY'
+      });
 
       if (telemetry.hasDiff) {
         emitEvent('TELEMETRY', `Git diff captured (${telemetry.gitDiff.length} bytes).`);
@@ -345,6 +453,32 @@ class OrchestrationEngine extends EventEmitter {
 
         upsertTask({ id: taskId, testResults: testEvidence });
         logger.setPhase('automatedTests', testEvidence);
+
+        let testArtifact = null;
+        if (testEvidence.output) {
+          try {
+            testArtifact = saveArtifact({
+              taskId,
+              artifactType: 'test_output',
+              name: 'test-evidence.log',
+              content: testEvidence.output,
+              mimeType: 'text/plain'
+            });
+          } catch {}
+        }
+
+        recordEvent({
+          eventType: EVENT_CLASSES.TEST_RESULT,
+          senderAgentId: 'test_runner',
+          senderRole: 'system',
+          recipientAgentId: reviewerAgent.id,
+          recipientRole: 'reviewer',
+          message: `Automated test execution: ${testEvidence.passed ? 'PASSED' : 'FAILED'} (Exit code: ${testEvidence.exitCode})`,
+          payload: testEvidence,
+          artifactReferences: testArtifact ? [testArtifact] : null,
+          executionStage: TASK_STATES.TESTING
+        });
+
         emitEvent(
           TASK_STATES.TESTING,
           `Automated tests finished with exit code ${testResult.code} (${testEvidence.passed ? 'PASSED' : 'FAILED'})`,
@@ -362,15 +496,16 @@ class OrchestrationEngine extends EventEmitter {
       validateTransition(preReviewState, TASK_STATES.REVIEWING);
       upsertTask({ id: taskId, status: TASK_STATES.REVIEWING });
       emitEvent(TASK_STATES.REVIEWING, `Submitting diff and test results to reviewer agent: ${reviewerAgent.name}...`);
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: EVENT_TYPES.QA_REVIEW_REQUESTED,
-          sourceAgent: 'orchestrator',
-          targetAgent: reviewerAgent.id,
-          payload: { criteriaCount: planResult.taskPlan.acceptanceCriteria.length, hasDiff: telemetry.hasDiff }
-        });
-      } catch {}
+      recordEvent({
+        eventType: EVENT_TYPES.QA_REVIEW_REQUESTED,
+        senderAgentId: 'orchestrator',
+        senderRole: 'orchestrator',
+        recipientAgentId: reviewerAgent.id,
+        recipientRole: 'reviewer',
+        message: `Orchestrator requested independent QA review from ${reviewerAgent.name}`,
+        payload: { criteriaCount: planResult.taskPlan.acceptanceCriteria.length, hasDiff: telemetry.hasDiff },
+        executionStage: TASK_STATES.REVIEWING
+      });
 
       const reviewResult = await reviewerAgent.executeReview(
         planResult.taskPlan,
@@ -400,15 +535,16 @@ class OrchestrationEngine extends EventEmitter {
         durationMs: reviewResult.rawResult.durationMs
       });
 
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: EVENT_TYPES.QA_REVIEW_COMPLETED,
-          sourceAgent: reviewerAgent.id,
-          targetAgent: 'orchestrator',
-          payload: reviewResult.review
-        });
-      } catch {}
+      recordEvent({
+        eventType: EVENT_TYPES.QA_REVIEW_COMPLETED,
+        senderAgentId: reviewerAgent.id,
+        senderRole: 'reviewer',
+        recipientAgentId: 'orchestrator',
+        recipientRole: 'orchestrator',
+        message: `QA review completed by ${reviewerAgent.name}: Verdict ${reviewStatus} (Approved: ${isApproved ? 'YES' : 'NO'})`,
+        payload: reviewResult.review,
+        executionStage: TASK_STATES.REVIEWING
+      });
 
       emitEvent(
         TASK_STATES.REVIEWING,
@@ -441,15 +577,18 @@ class OrchestrationEngine extends EventEmitter {
         }
       });
 
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: isApproved ? EVENT_TYPES.TASK_APPROVED : EVENT_TYPES.TASK_REJECTED,
-          sourceAgent: 'orchestrator',
-          targetAgent: 'all',
-          payload: { isApproved, verdict: reviewStatus }
-        });
-      } catch {}
+      recordEvent({
+        eventType: isApproved ? EVENT_TYPES.TASK_APPROVED : EVENT_TYPES.TASK_REJECTED,
+        senderAgentId: 'orchestrator',
+        senderRole: 'orchestrator',
+        recipientAgentId: 'all',
+        recipientRole: 'all',
+        message: isApproved
+          ? `Task completed successfully: Approved by QA verification`
+          : `Task rejected: Implementation failed acceptance verification`,
+        payload: { isApproved, verdict: reviewStatus, status: finalState, durationMs: totalDurationMs },
+        executionStage: finalState
+      });
 
       emitEvent(
         finalState,
@@ -463,15 +602,16 @@ class OrchestrationEngine extends EventEmitter {
       const isSecurity = err instanceof SecurityError;
       const errorStatus = isSecurity ? TASK_STATES.BLOCKED : TASK_STATES.FAILED;
 
-      try {
-        recordInterAgentEvent({
-          taskId,
-          eventType: EVENT_TYPES.ERROR_OCCURRED,
-          sourceAgent: 'orchestrator',
-          targetAgent: 'all',
-          payload: { error: err.message, code: err.code }
-        });
-      } catch {}
+      recordEvent({
+        eventType: EVENT_TYPES.ERROR_OCCURRED,
+        senderAgentId: 'orchestrator',
+        senderRole: 'orchestrator',
+        recipientAgentId: 'all',
+        recipientRole: 'all',
+        message: `Task execution failed: ${err.message}`,
+        payload: { error: err.message, code: err.code || (isSecurity ? 'SECURITY_VIOLATION' : 'EXECUTION_ERROR') },
+        executionStage: errorStatus
+      });
 
       const totalDurationMs = Date.now() - executionContext.startTime;
       upsertTask({
