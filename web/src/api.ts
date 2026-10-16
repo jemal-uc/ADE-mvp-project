@@ -1,0 +1,304 @@
+/**
+ * ADE Orchestrator Web Client API Helper
+ * Manages loopback API communication, CSRF headers, session tokens, and SSE streams.
+ */
+
+let sessionToken: string | null = null;
+
+export interface TaskRecord {
+  id: string;
+  prompt: string;
+  workspace: string;
+  testCmd?: string | null;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+  durationMs?: number | null;
+  roles?: Record<string, string>;
+  plan?: {
+    targetFile: string;
+    description: string;
+    acceptanceCriteria: string[];
+    technicalApproach?: string;
+  } | null;
+  gitDiff?: string | null;
+  testResults?: {
+    command: string;
+    exitCode: number;
+    passed: boolean;
+    durationMs: number;
+    output: string;
+  } | null;
+  review?: {
+    isApproved: boolean;
+    reviewStatus: string;
+    qaVerdict: string;
+    criteriaEvaluations: Array<{
+      criterion: string;
+      satisfied: boolean;
+      evidence: string;
+    }>;
+  } | null;
+  error?: {
+    code: string;
+    message: string;
+  } | null;
+  logPath?: string | null;
+  events?: Array<{
+    id: number;
+    taskId: string;
+    stage: string;
+    message: string;
+    data?: any;
+    timestamp: string;
+  }>;
+}
+
+export interface AgentInfo {
+  id: string;
+  name: string;
+  model: string;
+  cliPath: string;
+  version: string;
+  ready: boolean;
+  capabilities: string[];
+  supportedRoles: string[];
+}
+
+export interface WorkspaceInfo {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+  hasPackageJson: boolean;
+  packageInfo?: {
+    name?: string;
+    version?: string;
+    scripts?: string[];
+  } | null;
+}
+
+export interface SystemHealth {
+  status: string;
+  service: string;
+  version: string;
+  platform: string;
+  arch: string;
+  nodeVersion: string;
+  uptimeSeconds: number;
+  database: string;
+  timestamp: string;
+}
+
+export interface Settings {
+  version: string;
+  sandboxRoot: string;
+  codexPath: string;
+  antigravityPath: string;
+  planningTimeoutMs: number;
+  workerTimeoutMs: number;
+  reviewTimeoutMs: number;
+  testTimeoutMs: number;
+  autoRunTests: boolean;
+}
+
+async function getHeaders(): Promise<HeadersInit> {
+  if (!sessionToken) {
+    try {
+      const res = await fetch('/api/auth/session');
+      if (res.ok) {
+        const data = await res.json();
+        sessionToken = data.token;
+      }
+    } catch {}
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'x-requested-with': 'ade-orchestrator'
+  };
+  if (sessionToken) {
+    headers['x-session-token'] = sessionToken;
+  }
+  return headers;
+}
+
+export async function fetchHealth(): Promise<SystemHealth> {
+  const res = await fetch('/api/health');
+  if (!res.ok) throw new Error(`Health check failed: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchSessionToken(): Promise<string> {
+  const res = await fetch('/api/auth/session');
+  const data = await res.json();
+  sessionToken = data.token;
+  return data.token;
+}
+
+export async function fetchAgents(): Promise<{
+  agents: AgentInfo[];
+  currentRoles: Record<string, string>;
+  supportedRoles: string[];
+}> {
+  const res = await fetch('/api/agents');
+  if (!res.ok) throw new Error('Failed to load agent registry.');
+  return res.json();
+}
+
+export async function updateAgentRoles(roles: Record<string, string>): Promise<{
+  success: boolean;
+  currentRoles: Record<string, string>;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/agents/roles', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ roles })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to update agent roles.');
+  }
+  return res.json();
+}
+
+export async function fetchWorkspaces(): Promise<{
+  sandboxRoot: string;
+  workspaces: WorkspaceInfo[];
+}> {
+  const res = await fetch('/api/workspaces');
+  if (!res.ok) throw new Error('Failed to fetch workspaces.');
+  return res.json();
+}
+
+export async function validateWorkspace(workspacePath: string): Promise<{
+  valid: boolean;
+  canonicalPath?: string;
+  isGitRepo?: boolean;
+  name?: string;
+  error?: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/workspaces/validate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ workspacePath })
+  });
+  return res.json();
+}
+
+export async function fetchTasks(status?: string): Promise<{ tasks: TaskRecord[]; count: number }> {
+  const url = status && status !== 'ALL' ? `/api/tasks?status=${encodeURIComponent(status)}` : '/api/tasks';
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Failed to fetch tasks.');
+  return res.json();
+}
+
+export async function fetchTaskDetail(id: string): Promise<{ task: TaskRecord }> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`Failed to load task ${id}.`);
+  return res.json();
+}
+
+export async function submitTask(params: {
+  prompt: string;
+  workspace: string;
+  testCmd?: string;
+  roles?: Record<string, string>;
+}): Promise<{ success: boolean; taskId: string; task: TaskRecord }> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/tasks', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...params, async: true })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Task submission failed.');
+  }
+  return res.json();
+}
+
+export async function cancelTask(id: string, reason?: string): Promise<{ success: boolean; status: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ reason })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to cancel task.');
+  }
+  return res.json();
+}
+
+export async function fetchSettings(): Promise<Settings> {
+  const res = await fetch('/api/settings');
+  if (!res.ok) throw new Error('Failed to load settings.');
+  return res.json();
+}
+
+export async function updateSettings(settings: Partial<Settings>): Promise<{ success: boolean; settings: Settings }> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/settings', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(settings)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to save settings.');
+  }
+  return res.json();
+}
+
+export function subscribeToTaskEvents(
+  taskId: string,
+  callbacks: {
+    onHistory?: (events: any[], currentStatus: string) => void;
+    onProgress?: (event: any) => void;
+    onCancelled?: (data: any) => void;
+    onTerminal?: (data: any) => void;
+    onError?: (err: any) => void;
+  }
+): () => void {
+  const eventSource = new EventSource(`/api/tasks/${encodeURIComponent(taskId)}/events`);
+
+  eventSource.addEventListener('history', (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      callbacks.onHistory?.(data.events, data.currentStatus);
+    } catch {}
+  });
+
+  eventSource.addEventListener('progress', (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      callbacks.onProgress?.(data);
+    } catch {}
+  });
+
+  eventSource.addEventListener('cancelled', (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      callbacks.onCancelled?.(data);
+    } catch {}
+  });
+
+  eventSource.addEventListener('terminal', (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      callbacks.onTerminal?.(data);
+    } catch {}
+  });
+
+  eventSource.onerror = (err) => {
+    callbacks.onError?.(err);
+  };
+
+  return () => {
+    eventSource.close();
+  };
+}
