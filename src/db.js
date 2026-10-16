@@ -61,9 +61,69 @@ function getDb(dbPath = null) {
       agent_id TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS providers (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      provider_type TEXT NOT NULL,
+      auth_method TEXT NOT NULL,
+      endpoint_url TEXT,
+      cred_ref TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS models (
+      id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      capabilities_json TEXT NOT NULL,
+      availability TEXT NOT NULL DEFAULT 'available',
+      deprecation_metadata_json TEXT,
+      last_validated_at TEXT,
+      is_custom INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (provider_id) REFERENCES providers(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS agents (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      provider_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      adapter_type TEXT NOT NULL DEFAULT 'cli',
+      capabilities_json TEXT NOT NULL,
+      supported_roles_json TEXT NOT NULL,
+      tool_permissions_json TEXT,
+      execution_config_json TEXT,
+      is_builtin INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (provider_id) REFERENCES providers(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS inter_agent_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id TEXT NOT NULL,
+      event_id TEXT NOT NULL UNIQUE,
+      timestamp TEXT NOT NULL,
+      sender_agent TEXT NOT NULL,
+      recipient_agent TEXT NOT NULL,
+      message_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      artifacts_json TEXT,
+      status TEXT NOT NULL DEFAULT 'processed',
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at);
     CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
+    CREATE INDEX IF NOT EXISTS idx_models_provider ON models(provider_id);
+    CREATE INDEX IF NOT EXISTS idx_agents_provider ON agents(provider_id);
+    CREATE INDEX IF NOT EXISTS idx_agent_events_task ON inter_agent_events(task_id);
+    CREATE INDEX IF NOT EXISTS idx_agent_events_time ON inter_agent_events(timestamp);
   `);
 
   // Default agent roles if not yet seeded
@@ -74,6 +134,57 @@ function getDb(dbPath = null) {
     insertRole.run('analyst', 'codex');
     insertRole.run('implementer', 'antigravity');
     insertRole.run('reviewer', 'codex');
+  }
+
+  // Seed default CLI providers, models, and agents if not present
+  const existingProviders = db.prepare('SELECT COUNT(*) as count FROM providers').get();
+  if (existingProviders.count === 0) {
+    const now = new Date().toISOString();
+    const insertProv = db.prepare(`
+      INSERT INTO providers (id, name, provider_type, auth_method, endpoint_url, cred_ref, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertProv.run('prov_codex_cli', 'OpenAI Codex CLI', 'cli', 'cli_env', null, null, 'active', now, now);
+    insertProv.run('prov_agy_cli', 'Google Antigravity CLI', 'cli', 'cli_env', null, null, 'active', now, now);
+
+    const insertModel = db.prepare(`
+      INSERT INTO models (id, provider_id, model_id, display_name, capabilities_json, availability, is_custom, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertModel.run('prov_codex_cli:o3-mini', 'prov_codex_cli', 'o3-mini', 'o3-mini (Reasoning)', JSON.stringify(['planning', 'code-generation', 'diff-review', 'test-analysis']), 'available', 0, now);
+    insertModel.run('prov_codex_cli:gpt-4o', 'prov_codex_cli', 'gpt-4o', 'GPT-4o (Omni)', JSON.stringify(['planning', 'code-generation', 'diff-review', 'test-analysis']), 'available', 0, now);
+    insertModel.run('prov_agy_cli:gemini-3.8-flash-high', 'prov_agy_cli', 'gemini-3.8-flash-high', 'Gemini 3.8 Flash (High)', JSON.stringify(['code-generation', 'file-editing', 'syntax-correction']), 'available', 0, now);
+    insertModel.run('prov_agy_cli:gemini-3.8-flash-medium', 'prov_agy_cli', 'gemini-3.8-flash-medium', 'Gemini 3.8 Flash (Medium)', JSON.stringify(['code-generation', 'file-editing', 'syntax-correction']), 'available', 0, now);
+    insertModel.run('prov_agy_cli:gemini-2.5-pro', 'prov_agy_cli', 'gemini-2.5-pro', 'Gemini 2.5 Pro', JSON.stringify(['code-generation', 'file-editing', 'syntax-correction']), 'available', 0, now);
+
+    const insertAgent = db.prepare(`
+      INSERT INTO agents (id, name, provider_id, model_id, adapter_type, capabilities_json, supported_roles_json, is_builtin, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertAgent.run(
+      'codex',
+      'OpenAI Codex CLI',
+      'prov_codex_cli',
+      'o3-mini',
+      'cli',
+      JSON.stringify(['planning', 'code-generation', 'file-editing', 'diff-review', 'test-analysis']),
+      JSON.stringify(['orchestrator', 'analyst', 'reviewer']),
+      1,
+      now,
+      now
+    );
+    insertAgent.run(
+      'antigravity',
+      'Google Antigravity CLI',
+      'prov_agy_cli',
+      'gemini-3.8-flash-high',
+      'cli',
+      JSON.stringify(['code-generation', 'file-editing', 'syntax-correction']),
+      JSON.stringify(['implementer']),
+      1,
+      now,
+      now
+    );
   }
 
   instance = db;
@@ -344,6 +455,472 @@ function setSetting(key, value, db = null) {
   stmt.run(key, strValue);
 }
 
+// =========================================================================
+// PROVIDER MANAGEMENT
+// =========================================================================
+
+function createProvider(provider, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const stmt = activeDb.prepare(`
+    INSERT INTO providers (id, name, provider_type, auth_method, endpoint_url, cred_ref, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  stmt.run(
+    provider.id,
+    provider.name,
+    provider.providerType || provider.provider_type,
+    provider.authMethod || provider.auth_method || 'none',
+    provider.endpointUrl || provider.endpoint_url || null,
+    provider.credRef || provider.cred_ref || null,
+    provider.status || 'active',
+    provider.createdAt || now,
+    provider.updatedAt || now
+  );
+  return getProvider(provider.id, activeDb);
+}
+
+function getProvider(id, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM providers WHERE id = ?').get(id);
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    provider_type: row.provider_type,
+    providerType: row.provider_type,
+    auth_method: row.auth_method,
+    authMethod: row.auth_method,
+    endpoint_url: row.endpoint_url,
+    endpointUrl: row.endpoint_url,
+    base_url: row.endpoint_url,
+    cred_ref: row.cred_ref,
+    credRef: row.cred_ref,
+    status: row.status,
+    is_active: row.status === 'active' ? 1 : 0,
+    created_at: row.created_at,
+    createdAt: row.created_at,
+    updated_at: row.updated_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function listProviders(db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM providers ORDER BY created_at ASC').all();
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    provider_type: row.provider_type,
+    providerType: row.provider_type,
+    auth_method: row.auth_method,
+    authMethod: row.auth_method,
+    endpoint_url: row.endpoint_url,
+    endpointUrl: row.endpoint_url,
+    base_url: row.endpoint_url,
+    cred_ref: row.cred_ref,
+    credRef: row.cred_ref,
+    status: row.status,
+    is_active: row.status === 'active' ? 1 : 0,
+    created_at: row.created_at,
+    createdAt: row.created_at,
+    updated_at: row.updated_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+function updateProvider(id, fields, db = null) {
+  const activeDb = db || getDb();
+  const existing = getProvider(id, activeDb);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const name = fields.name !== undefined ? fields.name : existing.name;
+  const endpointUrl = fields.endpointUrl !== undefined ? fields.endpointUrl : (fields.endpoint_url !== undefined ? fields.endpoint_url : (fields.base_url !== undefined ? fields.base_url : existing.endpointUrl));
+  const credRef = fields.credRef !== undefined ? fields.credRef : (fields.cred_ref !== undefined ? fields.cred_ref : existing.credRef);
+  const status = fields.status !== undefined ? fields.status : (fields.is_active !== undefined ? (fields.is_active ? 'active' : 'inactive') : existing.status);
+
+  const stmt = activeDb.prepare(`
+    UPDATE providers
+    SET name = ?, endpoint_url = ?, cred_ref = ?, status = ?, updated_at = ?
+    WHERE id = ?
+  `);
+  stmt.run(name, endpointUrl, credRef, status, now, id);
+  return getProvider(id, activeDb);
+}
+
+function deleteProvider(id, db = null) {
+  const activeDb = db || getDb();
+  const stmt = activeDb.prepare('DELETE FROM providers WHERE id = ?');
+  const result = stmt.run(id);
+  return result.changes > 0;
+}
+
+// =========================================================================
+// MODEL MANAGEMENT
+// =========================================================================
+
+function upsertModel(modelOrProviderId, maybeModelOrDb = null, maybeDb = null) {
+  let model;
+  let db;
+  if (typeof modelOrProviderId === 'string' && typeof maybeModelOrDb === 'object' && maybeModelOrDb !== null) {
+    model = { ...maybeModelOrDb, provider_id: modelOrProviderId, providerId: modelOrProviderId };
+    db = maybeDb;
+  } else {
+    model = modelOrProviderId;
+    db = maybeModelOrDb;
+  }
+
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const providerId = model.providerId || model.provider_id;
+  const modelId = model.modelId || model.model_id;
+  const id = model.id || `${providerId}:${modelId}`;
+  const caps = Array.isArray(model.capabilities) ? JSON.stringify(model.capabilities) : (model.capabilities_json || '[]');
+
+  const stmt = activeDb.prepare(`
+    INSERT INTO models (
+      id, provider_id, model_id, display_name, capabilities_json, availability,
+      deprecation_metadata_json, last_validated_at, is_custom, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      display_name = excluded.display_name,
+      capabilities_json = excluded.capabilities_json,
+      availability = excluded.availability,
+      deprecation_metadata_json = excluded.deprecation_metadata_json,
+      last_validated_at = excluded.last_validated_at,
+      is_custom = excluded.is_custom
+  `);
+
+  stmt.run(
+    id,
+    providerId,
+    modelId,
+    model.displayName || model.display_name || modelId,
+    caps,
+    model.availability || 'available',
+    model.deprecationMetadata ? JSON.stringify(model.deprecationMetadata) : null,
+    model.lastValidatedAt || model.last_validated_at || null,
+    model.isCustom ? 1 : 0,
+    model.createdAt || now
+  );
+
+  return getModel(id, activeDb);
+}
+
+function getModel(id, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM models WHERE id = ?').get(id);
+  if (!row) return null;
+  const caps = row.capabilities_json ? JSON.parse(row.capabilities_json) : [];
+  return {
+    id: row.id,
+    provider_id: row.provider_id,
+    providerId: row.provider_id,
+    model_id: row.model_id,
+    modelId: row.model_id,
+    display_name: row.display_name,
+    displayName: row.display_name,
+    capabilities: caps,
+    capabilities_json: row.capabilities_json,
+    context_window: 128000,
+    availability: row.availability,
+    is_active: row.availability === 'available' ? 1 : 0,
+    deprecationMetadata: row.deprecation_metadata_json ? JSON.parse(row.deprecation_metadata_json) : null,
+    lastValidatedAt: row.last_validated_at,
+    isCustom: Boolean(row.is_custom),
+    created_at: row.created_at,
+    createdAt: row.created_at
+  };
+}
+
+function listModels(providerId = null, db = null) {
+  const activeDb = db || getDb();
+  let rows;
+  if (providerId) {
+    rows = activeDb.prepare('SELECT * FROM models WHERE provider_id = ? ORDER BY display_name ASC').all(providerId);
+  } else {
+    rows = activeDb.prepare('SELECT * FROM models ORDER BY provider_id ASC, display_name ASC').all();
+  }
+
+  return rows.map((row) => {
+    const caps = row.capabilities_json ? JSON.parse(row.capabilities_json) : [];
+    return {
+      id: row.id,
+      provider_id: row.provider_id,
+      providerId: row.provider_id,
+      model_id: row.model_id,
+      modelId: row.model_id,
+      display_name: row.display_name,
+      displayName: row.display_name,
+      capabilities: caps,
+      capabilities_json: row.capabilities_json,
+      context_window: 128000,
+      availability: row.availability,
+      is_active: row.availability === 'available' ? 1 : 0,
+      deprecationMetadata: row.deprecation_metadata_json ? JSON.parse(row.deprecation_metadata_json) : null,
+      lastValidatedAt: row.last_validated_at,
+      isCustom: Boolean(row.is_custom),
+      created_at: row.created_at,
+      createdAt: row.created_at
+    };
+  });
+}
+
+function deleteModel(id, db = null) {
+  const activeDb = db || getDb();
+  const stmt = activeDb.prepare('DELETE FROM models WHERE id = ?');
+  const result = stmt.run(id);
+  return result.changes > 0;
+}
+
+// =========================================================================
+// AGENT ENTITY MANAGEMENT
+// =========================================================================
+
+function createDbAgent(agent, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const caps = Array.isArray(agent.capabilities)
+    ? JSON.stringify(agent.capabilities)
+    : (typeof agent.capabilities === 'string'
+      ? agent.capabilities
+      : (agent.capabilities_json || '[]'));
+
+  const roles = Array.isArray(agent.supportedRoles)
+    ? JSON.stringify(agent.supportedRoles)
+    : (Array.isArray(agent.role_capabilities)
+      ? JSON.stringify(agent.role_capabilities)
+      : (typeof agent.supportedRoles === 'string'
+        ? agent.supportedRoles
+        : (typeof agent.role_capabilities === 'string'
+          ? agent.role_capabilities
+          : (agent.supported_roles_json || '[]'))));
+
+  const stmt = activeDb.prepare(`
+    INSERT INTO agents (
+      id, name, provider_id, model_id, adapter_type, capabilities_json,
+      supported_roles_json, tool_permissions_json, execution_config_json,
+      is_builtin, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  stmt.run(
+    agent.id,
+    agent.name,
+    agent.providerId || agent.provider_id,
+    agent.modelId || agent.model_id,
+    agent.adapterType || agent.adapter_type || 'api',
+    caps,
+    roles,
+    agent.toolPermissions ? JSON.stringify(agent.toolPermissions) : null,
+    agent.executionConfig ? JSON.stringify(agent.executionConfig) : null,
+    agent.isBuiltin ? 1 : 0,
+    agent.createdAt || now,
+    agent.updatedAt || now
+  );
+
+  return getDbAgent(agent.id, activeDb);
+}
+
+function getDbAgent(id, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM agents WHERE id = ?').get(id);
+  if (!row) return null;
+  const supportedRoles = row.supported_roles_json ? JSON.parse(row.supported_roles_json) : [];
+  const capabilities = row.capabilities_json ? JSON.parse(row.capabilities_json) : [];
+  return {
+    id: row.id,
+    name: row.name,
+    provider_id: row.provider_id,
+    providerId: row.provider_id,
+    model_id: row.model_id,
+    modelId: row.model_id,
+    adapter_type: row.adapter_type,
+    adapterType: row.adapter_type,
+    capabilities,
+    capabilities_json: row.capabilities_json,
+    supportedRoles,
+    supported_roles_json: row.supported_roles_json,
+    role_capabilities: supportedRoles,
+    toolPermissions: row.tool_permissions_json ? JSON.parse(row.tool_permissions_json) : null,
+    executionConfig: row.execution_config_json ? JSON.parse(row.execution_config_json) : null,
+    isBuiltin: Boolean(row.is_builtin),
+    created_at: row.created_at,
+    createdAt: row.created_at,
+    updated_at: row.updated_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function listDbAgents(db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM agents ORDER BY is_builtin DESC, name ASC').all();
+  return rows.map((row) => {
+    const supportedRoles = row.supported_roles_json ? JSON.parse(row.supported_roles_json) : [];
+    const capabilities = row.capabilities_json ? JSON.parse(row.capabilities_json) : [];
+    return {
+      id: row.id,
+      name: row.name,
+      provider_id: row.provider_id,
+      providerId: row.provider_id,
+      model_id: row.model_id,
+      modelId: row.model_id,
+      adapter_type: row.adapter_type,
+      adapterType: row.adapter_type,
+      capabilities,
+      capabilities_json: row.capabilities_json,
+      supportedRoles,
+      supported_roles_json: row.supported_roles_json,
+      role_capabilities: supportedRoles,
+      toolPermissions: row.tool_permissions_json ? JSON.parse(row.tool_permissions_json) : null,
+      executionConfig: row.execution_config_json ? JSON.parse(row.execution_config_json) : null,
+      isBuiltin: Boolean(row.is_builtin),
+      created_at: row.created_at,
+      createdAt: row.created_at,
+      updated_at: row.updated_at,
+      updatedAt: row.updated_at
+    };
+  });
+}
+
+function updateDbAgent(id, fields, db = null) {
+  const activeDb = db || getDb();
+  const existing = getDbAgent(id, activeDb);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const name = fields.name !== undefined ? fields.name : existing.name;
+  const modelId = fields.modelId !== undefined ? fields.modelId : existing.modelId;
+  const capabilities = fields.capabilities !== undefined
+    ? JSON.stringify(fields.capabilities)
+    : JSON.stringify(existing.capabilities);
+  const supportedRoles = fields.supportedRoles !== undefined
+    ? JSON.stringify(fields.supportedRoles)
+    : JSON.stringify(existing.supportedRoles);
+  const executionConfig = fields.executionConfig !== undefined
+    ? JSON.stringify(fields.executionConfig)
+    : (existing.executionConfig ? JSON.stringify(existing.executionConfig) : null);
+
+  const stmt = activeDb.prepare(`
+    UPDATE agents
+    SET name = ?, model_id = ?, capabilities_json = ?, supported_roles_json = ?, execution_config_json = ?, updated_at = ?
+    WHERE id = ?
+  `);
+  stmt.run(name, modelId, capabilities, supportedRoles, executionConfig, now, id);
+  return getDbAgent(id, activeDb);
+}
+
+function deleteDbAgent(id, db = null) {
+  const activeDb = db || getDb();
+  const stmt = activeDb.prepare('DELETE FROM agents WHERE id = ? AND is_builtin = 0');
+  const result = stmt.run(id);
+  return result.changes > 0;
+}
+
+// =========================================================================
+// INTER-AGENT COMMUNICATION EVENT FOUNDATION
+// =========================================================================
+
+function addInterAgentEvent(event, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const eventId = event.eventId || `evt_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+  // Bound payload size to prevent excessive storage (32KB max per event)
+  let payloadStr = '{}';
+  if (event.payload !== undefined && event.payload !== null) {
+    if (typeof event.payload === 'string') {
+      payloadStr = event.payload;
+    } else {
+      payloadStr = JSON.stringify(event.payload);
+    }
+  } else if (event.payload_json) {
+    payloadStr = event.payload_json;
+  }
+
+  const artifactsStr = event.artifacts ? JSON.stringify(event.artifacts) : (event.artifacts_json || null);
+
+  const stmt = activeDb.prepare(`
+    INSERT INTO inter_agent_events (
+      task_id, event_id, timestamp, sender_agent, recipient_agent,
+      message_type, payload_json, artifacts_json, status
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const eventType = event.eventType || event.event_type || event.messageType || event.message_type || event.type || 'EVENT';
+  const senderAgent = event.sourceAgent || event.source_agent || event.senderAgent || event.sender || 'system';
+  const recipientAgent = event.targetAgent || event.target_agent || event.recipientAgent || event.recipient || 'all';
+  const taskId = event.taskId || event.task_id;
+  const eventTimestamp = event.timestamp || event.created_at || now;
+
+  stmt.run(
+    taskId,
+    eventId,
+    eventTimestamp,
+    senderAgent,
+    recipientAgent,
+    eventType,
+    payloadStr,
+    artifactsStr,
+    event.status || 'processed'
+  );
+
+  return {
+    id: eventId,
+    eventId,
+    taskId,
+    task_id: taskId,
+    timestamp: eventTimestamp,
+    created_at: eventTimestamp,
+    messageType: eventType,
+    eventType,
+    event_type: eventType,
+    senderAgent,
+    sourceAgent: senderAgent,
+    source_agent: senderAgent,
+    recipientAgent,
+    targetAgent: recipientAgent,
+    target_agent: recipientAgent,
+    payload: event.payload
+  };
+}
+
+function getInterAgentEvents(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare(`
+    SELECT * FROM inter_agent_events WHERE task_id = ? ORDER BY id ASC
+  `).all(taskId);
+
+  return rows.map((r) => {
+    let parsedPayload = r.payload_json;
+    try {
+      parsedPayload = JSON.parse(r.payload_json);
+    } catch {}
+
+    return {
+      id: r.id,
+      taskId: r.task_id,
+      task_id: r.task_id,
+      eventId: r.event_id,
+      timestamp: r.timestamp,
+      created_at: r.timestamp,
+      senderAgent: r.sender_agent,
+      sourceAgent: r.sender_agent,
+      source_agent: r.sender_agent,
+      recipientAgent: r.recipient_agent,
+      targetAgent: r.recipient_agent,
+      target_agent: r.recipient_agent,
+      messageType: r.message_type,
+      eventType: r.message_type,
+      event_type: r.message_type,
+      payload: parsedPayload,
+      artifacts: r.artifacts_json ? JSON.parse(r.artifacts_json) : null,
+      status: r.status
+    };
+  });
+}
+
 module.exports = {
   getDb,
   recoverInterruptedTasks,
@@ -355,5 +932,25 @@ module.exports = {
   getAgentRoles,
   setAgentRole,
   getSetting,
-  setSetting
+  setSetting,
+  // Providers
+  createProvider,
+  getProvider,
+  listProviders,
+  updateProvider,
+  deleteProvider,
+  // Models
+  upsertModel,
+  getModel,
+  listModels,
+  deleteModel,
+  // Agents
+  createDbAgent,
+  getDbAgent,
+  listDbAgents,
+  updateDbAgent,
+  deleteDbAgent,
+  // Inter-agent events
+  addInterAgentEvent,
+  getInterAgentEvents
 };

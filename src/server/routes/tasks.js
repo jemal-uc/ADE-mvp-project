@@ -7,6 +7,7 @@ const path = require('path');
 const { engine } = require('../../engine');
 const { getTaskEvents, getTask } = require('../../db');
 const { isTerminalState } = require('../../state-machine');
+const { getInterAgentEvents } = require('../../events');
 
 async function taskRoutes(fastify, options) {
   /**
@@ -241,6 +242,31 @@ async function taskRoutes(fastify, options) {
       logPath: task.logPath,
       auditLog: auditLogContent,
       events
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/inter-agent-events
+   * Retrieves structured agent-to-agent communication events.
+   */
+  fastify.get('/api/tasks/:id/inter-agent-events', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const interAgentEvents = getInterAgentEvents(id);
+
+    return {
+      taskId: id,
+      events: interAgentEvents
     };
   });
 }

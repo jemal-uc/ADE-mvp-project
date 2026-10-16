@@ -1,13 +1,22 @@
 /**
  * Dynamic Agent Registry Module
  * Manages registered agent adapters, role assignments, readiness audits, and capability validation.
+ * Supports both native CLI adapters (Codex, Antigravity) and dynamic API-based agent adapters.
  */
 
 const fs = require('fs');
 const { CodexAdapter } = require('./adapters/codex');
 const { AntigravityAdapter } = require('./adapters/antigravity');
+const { ApiAgentAdapter } = require('./adapters/api-agent');
 const { UnsupportedRoleError } = require('./adapters/base');
-const { getDb, getAgentRoles, setAgentRole } = require('./db');
+const {
+  getDb,
+  getAgentRoles,
+  setAgentRole,
+  getDbAgent,
+  listDbAgents,
+  getProvider
+} = require('./db');
 
 const VALID_ROLES = ['orchestrator', 'analyst', 'implementer', 'reviewer'];
 
@@ -22,8 +31,34 @@ class AgentRegistry {
     this.adapters.set(adapter.id, adapter);
   }
 
+  unregister(id) {
+    this.adapters.delete(id);
+  }
+
   getAgent(id) {
-    return this.adapters.get(id) || null;
+    if (this.adapters.has(id)) {
+      return this.adapters.get(id);
+    }
+
+    if (this.adapters.size === 0) {
+      return null;
+    }
+
+    // Try loading custom agent from database
+    try {
+      const dbAgent = getDbAgent(id);
+      if (dbAgent && !dbAgent.isBuiltin) {
+        const provider = getProvider(dbAgent.provider_id);
+        const adapter = new ApiAgentAdapter({
+          ...dbAgent,
+          provider
+        });
+        this.adapters.set(id, adapter);
+        return adapter;
+      }
+    } catch {}
+
+    return null;
   }
 
   async listAgents() {
@@ -34,9 +69,36 @@ class AgentRegistry {
       db = getDb();
     } catch {}
 
-    for (const adapter of this.adapters.values()) {
-      const readiness = await adapter.checkReadiness();
-      const executableExists = fs.existsSync(adapter.executable);
+    // 1. Gather all adapters (built-in + any dynamically loaded)
+    const combinedAgents = new Map(this.adapters);
+
+    // 2. Discover custom non-builtin agents from SQLite database only if registry not explicitly emptied
+    if (this.adapters.size > 0) {
+      try {
+        const dbAgents = listDbAgents();
+        for (const dba of dbAgents) {
+          if (!dba.isBuiltin && !combinedAgents.has(dba.id)) {
+            const provider = getProvider(dba.provider_id);
+            const apiAdapter = new ApiAgentAdapter({
+              ...dba,
+              provider
+            });
+            combinedAgents.set(dba.id, apiAdapter);
+          }
+        }
+      } catch {}
+    }
+
+    for (const adapter of combinedAgents.values()) {
+      let readiness = { ready: false, reason: 'Uninitialized' };
+      let executableExists = false;
+
+      try {
+        readiness = await adapter.checkReadiness();
+        executableExists = adapter.executable ? fs.existsSync(adapter.executable) : true;
+      } catch (err) {
+        readiness = { ready: false, reason: err.message };
+      }
 
       // Determine roles currently assigned to this agent
       const assignedRoles = Object.entries(currentRoles)
@@ -67,7 +129,8 @@ class AgentRegistry {
 
       list.push({
         ...adapter.toJSON(),
-        cliPath: adapter.executable,
+        cliPath: adapter.executable || null,
+        providerId: adapter.providerId || null,
         executableExists,
         ready: Boolean(readiness && readiness.ready),
         version: readiness && readiness.version ? readiness.version : null,
@@ -77,6 +140,7 @@ class AgentRegistry {
         lastExecution
       });
     }
+
     return list;
   }
 

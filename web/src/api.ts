@@ -120,6 +120,39 @@ export interface Settings {
   autoRunTests: boolean;
 }
 
+export interface ProviderInfo {
+  id: string;
+  name: string;
+  provider_type: string;
+  base_url?: string;
+  cred_ref?: string | null;
+  has_secret: boolean;
+  is_active: boolean;
+  created_at?: string;
+  modelsCount?: number;
+}
+
+export interface ModelInfo {
+  id: number;
+  provider_id: string;
+  model_id: string;
+  display_name: string;
+  capabilities: string[];
+  context_window: number;
+  is_active: boolean;
+  discovered_at: string;
+}
+
+export interface InterAgentEvent {
+  id: number;
+  task_id: string;
+  event_type: string;
+  source_agent: string;
+  target_agent: string;
+  payload: any;
+  created_at: string;
+}
+
 async function getHeaders(): Promise<HeadersInit> {
   if (!sessionToken) {
     try {
@@ -319,4 +352,135 @@ export function subscribeToTaskEvents(
   return () => {
     eventSource.close();
   };
+}
+
+export async function fetchProviders(): Promise<{ providers: ProviderInfo[] }> {
+  const res = await fetch('/api/providers');
+  if (!res.ok) throw new Error('Failed to load providers.');
+  return res.json();
+}
+
+export async function createProvider(data: {
+  name: string;
+  provider_type: string;
+  base_url?: string;
+  api_key?: string;
+}): Promise<{ success: boolean; provider: ProviderInfo }> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/providers', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to create provider.');
+  }
+  return res.json();
+}
+
+export async function testProviderConnection(id: string, apiKey?: string): Promise<{
+  success: boolean;
+  latencyMs: number;
+  message: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ api_key: apiKey })
+  });
+  return res.json();
+}
+
+export async function updateProviderCredentials(id: string, apiKey: string): Promise<{
+  success: boolean;
+  cred_ref: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/${encodeURIComponent(id)}/credentials`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ api_key: apiKey })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to update credentials.');
+  }
+  return res.json();
+}
+
+export async function deleteProvider(id: string): Promise<{ success: boolean; deletedId: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to delete provider.');
+  }
+  return res.json();
+}
+
+export async function fetchProviderModels(id: string): Promise<{ providerId: string; models: ModelInfo[] }> {
+  const res = await fetch(`/api/providers/${encodeURIComponent(id)}/models`);
+  if (!res.ok) throw new Error('Failed to load models.');
+  return res.json();
+}
+
+export async function refreshProviderModels(id: string): Promise<{ success: boolean; models: ModelInfo[] }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/${encodeURIComponent(id)}/models/refresh`, {
+    method: 'POST',
+    headers
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to refresh models.');
+  }
+  return res.json();
+}
+
+export async function createAgent(data: {
+  id: string;
+  name: string;
+  provider_id: string;
+  model_id: string;
+  role_capabilities: string[];
+  description?: string;
+}): Promise<{ success: boolean; agent: AgentInfo }> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/agents', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to create agent.');
+  }
+  return res.json();
+}
+
+export async function deleteAgent(id: string): Promise<{ success: boolean; deletedId: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/agents/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to delete agent.');
+  }
+  return res.json();
+}
+
+export async function fetchInterAgentEvents(taskId: string): Promise<{
+  taskId: string;
+  events: InterAgentEvent[];
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/inter-agent-events`);
+  if (!res.ok) throw new Error('Failed to load inter-agent events.');
+  return res.json();
 }

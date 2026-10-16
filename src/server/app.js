@@ -15,6 +15,7 @@ const { recoverInterruptedTasks } = require('../db');
 
 const healthRoutes = require('./routes/health');
 const agentRoutes = require('./routes/agents');
+const providerRoutes = require('./routes/providers');
 const workspaceRoutes = require('./routes/workspaces');
 const taskRoutes = require('./routes/tasks');
 const settingsRoutes = require('./routes/settings');
@@ -71,6 +72,7 @@ async function buildApp(options = {}) {
   // 4. API Routes
   await app.register(healthRoutes);
   await app.register(agentRoutes);
+  await app.register(providerRoutes);
   await app.register(workspaceRoutes);
   await app.register(taskRoutes);
   await app.register(settingsRoutes);
