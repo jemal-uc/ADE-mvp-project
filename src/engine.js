@@ -24,6 +24,9 @@ const { EvidenceManifest, FAILURE_CATEGORIES } = require('./evidence-manifest');
 const { detectProjectIntelligence } = require('./project-intelligence');
 const { defaultValidationRouter, ArtifactManifest } = require('./validation');
 const { CapabilityRouter, defaultCapabilityRouter } = require('./routing');
+const { createUserIntent, validatePlanAgainstIntent, DELIVERABLE_TYPES } = require('./intent');
+const { resolveProjectRoots, prepareProjectDirectory, isPathInsideProject } = require('./project-isolation');
+const { preflightWorkerCheck } = require('./worker');
 const {
   DEFAULT_PLANNING_TIMEOUT_MS,
   DEFAULT_WORKER_TIMEOUT_MS,
@@ -114,9 +117,17 @@ class OrchestrationEngine extends EventEmitter {
     const validated = this.validateTaskParams(params);
     const taskId = params.taskId || `TASK-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
+    const userIntent = createUserIntent(validated.taskPrompt, {
+      workspace: validated.workspace
+    });
+    const projectRoots = resolveProjectRoots(validated.workspace, validated.taskPrompt);
+
     let projectIntelligence = null;
     try {
-      projectIntelligence = detectProjectIntelligence(validated.workspace);
+      projectIntelligence = detectProjectIntelligence(validated.workspace, {
+        intent: userIntent,
+        projectRoot: projectRoots.projectRoot
+      });
     } catch {}
 
     const taskRecord = {
@@ -129,6 +140,8 @@ class OrchestrationEngine extends EventEmitter {
       timeouts: validated.timeouts,
       maxRevisions: validated.maxRevisions,
       revisionCount: 0,
+      userIntent,
+      projectRoots,
       projectIntelligence
     };
 
@@ -363,12 +376,19 @@ class OrchestrationEngine extends EventEmitter {
     const logger = new AuditLogger(task.workspace, taskId);
     const timeouts = options.timeouts || task.timeouts || {};
 
-    // Phase 10.6 & 10.8: Project Intelligence and Capability-Aware Routing
+    // Phase 10.6, 10.8 & 10.9: Project Intelligence, Isolation, and User Intent
+    let userIntent = task.userIntent || createUserIntent(task.prompt, { workspace: task.workspace });
+    let projectRoots = task.projectRoots || resolveProjectRoots(task.workspace, task.prompt);
+    prepareProjectDirectory(projectRoots.projectRoot);
+
     let projectIntelligence = task.projectIntelligence;
     if (!projectIntelligence) {
       try {
-        projectIntelligence = detectProjectIntelligence(task.workspace);
-        upsertTask({ id: taskId, projectIntelligence });
+        projectIntelligence = detectProjectIntelligence(task.workspace, {
+          intent: userIntent,
+          projectRoot: projectRoots.projectRoot
+        });
+        upsertTask({ id: taskId, projectIntelligence, userIntent, projectRoots });
       } catch {}
     }
 
@@ -407,18 +427,90 @@ class OrchestrationEngine extends EventEmitter {
         executionStage: TASK_STATES.PLANNING
       });
 
-      const planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
+      let planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
         timeoutMs: timeouts.planning,
-        model: analystAgent.model
+        model: analystAgent.model,
+        userIntent,
+        projectRoot: projectRoots.projectRoot,
+        relativeProjectDir: projectRoots.relativeProjectDir
       });
 
-      const validatedTargetFile = validateTargetPath(task.workspace, planResult.taskPlan.targetFile);
+      // Deliverable Integrity Validation (Bounded Replanning Loop, Max 2 Attempts)
+      let planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
+      let replanAttempts = 0;
+      while (!planValidation.valid && replanAttempts < 2) {
+        replanAttempts++;
+        recordEvent({
+          eventType: EVENT_CLASSES.SYSTEM_EVENT,
+          senderAgentId: 'system',
+          senderRole: 'system',
+          recipientAgentId: analystAgent.id,
+          recipientRole: 'analyst',
+          message: `Plan rejected by Intent Validator (Attempt ${replanAttempts}/2): ${planValidation.errors.join('; ')}. Replanning required.`,
+          payload: { errors: planValidation.errors, plan: planResult.taskPlan },
+          executionStage: TASK_STATES.PLANNING
+        });
+        emitEvent(TASK_STATES.PLANNING, `Plan rejected (${planValidation.errors.join('; ')}). Requesting revised plan from analyst (Attempt ${replanAttempts}/2)...`);
 
-      // Phase 10.3.1 / 10.6: Enforce Immutable, Validated Task Contract with Profile
+        planResult = await analystAgent.executePlan(
+          `${task.prompt}\n\nCRITICAL: PREVIOUS PLAN WAS REJECTED BY INTENT VALIDATOR:\n- ${planValidation.errors.join('\n- ')}\nYou MUST plan real working code files and executable entrypoints. Do NOT plan only contracts, markdown, or documentation.`,
+          task.workspace,
+          {
+            timeoutMs: timeouts.planning,
+            model: analystAgent.model,
+            userIntent,
+            projectRoot: projectRoots.projectRoot,
+            relativeProjectDir: projectRoots.relativeProjectDir
+          }
+        );
+        planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
+      }
+
+      if (!planValidation.valid) {
+        const errorMsg = `Planning failed deliverable integrity validation: ${planValidation.errors.join('; ')}`;
+        validateTransition(TASK_STATES.PLANNING, TASK_STATES.FAILED);
+        upsertTask({
+          id: taskId,
+          status: TASK_STATES.FAILED,
+          completedAt: new Date().toISOString(),
+          durationMs: Date.now() - executionContext.startTime,
+          error: {
+            code: 'INTENT_VIOLATION',
+            classification: 'INVALID_PLAN',
+            message: errorMsg,
+            errors: planValidation.errors
+          }
+        });
+        recordEvent({
+          eventType: EVENT_CLASSES.ESCALATION,
+          senderAgentId: 'system',
+          senderRole: 'system',
+          recipientAgentId: 'all',
+          recipientRole: 'all',
+          message: `❌ Task failed: ${errorMsg}`,
+          payload: { errors: planValidation.errors },
+          executionStage: TASK_STATES.FAILED
+        });
+        emitEvent(TASK_STATES.FAILED, errorMsg);
+        this.activeExecutions.delete(taskId);
+        return this.getTaskStatus(taskId);
+      }
+
+      const primaryTargetFile = (planResult.taskPlan.targetFiles && planResult.taskPlan.targetFiles[0]) || planResult.taskPlan.targetFile;
+      const validatedTargetFile = validateTargetPath(task.workspace, primaryTargetFile);
+
+      const allowedDirs = (planResult.taskPlan.allowedDirectories && planResult.taskPlan.allowedDirectories.length > 0)
+        ? planResult.taskPlan.allowedDirectories
+        : (projectRoots.relativeProjectDir ? [projectRoots.relativeProjectDir] : []);
+
+      // Phase 10.3.1 / 10.6 / 10.9: Enforce Immutable, Validated Task Contract with Profile and Intent
       const contract = createContractFromPlan(planResult.taskPlan, task.prompt, task.workspace, {
         projectProfile: projectIntelligence?.profileId || 'generic-polyglot',
         platformConstraints: projectIntelligence?.platform || null,
-        detectedToolchains: projectIntelligence?.requiredToolchains || []
+        detectedToolchains: projectIntelligence?.requiredToolchains || [],
+        allowedDirectories: allowedDirs,
+        projectRoot: projectRoots.projectRoot,
+        userIntent
       });
       upsertTask({
         id: taskId,
@@ -549,6 +641,40 @@ class OrchestrationEngine extends EventEmitter {
         upsertTask({ id: taskId, status: TASK_STATES.IMPLEMENTING });
         emitEvent(TASK_STATES.IMPLEMENTING, `Executing code implementation with worker agent: ${workerAgent.name} (Round ${revisionRound})...`);
 
+        // Worker Preflight Check (Phase 10.9)
+        const preflight = preflightWorkerCheck(workerAgent, task.workspace, activeContract);
+        if (!preflight.passed) {
+          const preflightMsg = `Worker preflight check failed: ${preflight.errors.join('; ')}`;
+          validateTransition(getTask(taskId).status, TASK_STATES.FAILED);
+          upsertTask({
+            id: taskId,
+            status: TASK_STATES.FAILED,
+            completedAt: new Date().toISOString(),
+            durationMs: Date.now() - executionContext.startTime,
+            error: {
+              code: 'WORKER_PREFLIGHT_FAILED',
+              classification: 'ENVIRONMENT_ERROR',
+              message: preflightMsg,
+              errors: preflight.errors
+            }
+          });
+          recordEvent({
+            eventType: EVENT_CLASSES.ESCALATION,
+            senderAgentId: 'system',
+            senderRole: 'system',
+            recipientAgentId: 'all',
+            recipientRole: 'all',
+            revisionRound,
+            contractHash: activeContract.contractHash,
+            message: `❌ Worker preflight failed: ${preflightMsg}`,
+            payload: { errors: preflight.errors },
+            executionStage: TASK_STATES.IMPLEMENTING
+          });
+          emitEvent(TASK_STATES.FAILED, preflightMsg);
+          this.activeExecutions.delete(taskId);
+          return this.getTaskStatus(taskId);
+        }
+
         recordEvent({
           eventType: revisionRound === 1 ? EVENT_TYPES.IMPLEMENTATION_REQUESTED : EVENT_CLASSES.DELEGATION,
           senderAgentId: 'orchestrator',
@@ -672,43 +798,88 @@ class OrchestrationEngine extends EventEmitter {
           return this.getTaskStatus(taskId);
         }
 
-        // Record successful worker execution
-        recordEvent({
-          eventType: revisionRound === 1 ? EVENT_TYPES.IMPLEMENTATION_SUBMITTED : EVENT_CLASSES.IMPLEMENTATION_REPORT,
-          senderAgentId: workerAgent.id,
-          senderRole: 'worker',
-          recipientAgentId: 'orchestrator',
-          recipientRole: 'coordinator',
-          revisionRound,
-          contractHash: activeContract.contractHash,
-          message: `Worker ${workerAgent.name} finished code implementation (Round ${revisionRound}, Exit Code: ${workerResult.exitCode}, Duration: ${(workerResult.durationMs / 1000).toFixed(1)}s)`,
-          payload: {
-            revisionRound,
-            exitCode: workerResult.exitCode,
-            durationMs: workerResult.durationMs,
-            timedOut: workerResult.timedOut,
-            classification: workerResult.classification || 'STANDARD',
-            stdoutPreview: workerResult.stdoutPreview
-          },
-          executionStage: TASK_STATES.IMPLEMENTING
-        });
+        // Fatal Worker Launch / Execution Failure Handling (Phase 10.9)
+        if (workerResult.exitCode !== 0 || workerResult.classification === 'SPAWN_ERROR' || workerResult.classification === 'PERMISSION_DENIED') {
+          const isFatalLaunch = workerResult.classification === 'SPAWN_ERROR' || workerResult.classification === 'PERMISSION_DENIED' || workerResult.classification === 'NOT_FOUND';
 
-        recordEvent({
-          eventType: EVENT_CLASSES.TOOL_ACTIVITY,
-          senderAgentId: workerAgent.id,
-          senderRole: 'worker',
-          recipientAgentId: 'orchestrator',
-          recipientRole: 'coordinator',
-          revisionRound,
-          contractHash: activeContract.contractHash,
-          message: `Tool activity: File editing applied to sandboxed target ${activeContract.targetFiles.join(', ')}`,
-          payload: {
-            targetFiles: activeContract.targetFiles,
-            toolAction: 'file_edit',
-            toolDetails: 'Tool activity: Applied file edits directly to target file within least-privilege sandbox.'
-          },
-          executionStage: TASK_STATES.IMPLEMENTING
-        });
+          recordEvent({
+            eventType: EVENT_CLASSES.ESCALATION,
+            senderAgentId: workerAgent.id,
+            senderRole: 'worker',
+            recipientAgentId: 'orchestrator',
+            recipientRole: 'coordinator',
+            revisionRound,
+            contractHash: activeContract.contractHash,
+            message: `Worker execution failed (Exit Code: ${workerResult.exitCode}, Classification: ${workerResult.classification || 'EXECUTION_ERROR'})`,
+            payload: {
+              revisionRound,
+              exitCode: workerResult.exitCode,
+              durationMs: workerResult.durationMs,
+              classification: workerResult.classification,
+              error: workerResult.error || workerResult.stderrPreview
+            },
+            executionStage: TASK_STATES.IMPLEMENTING
+          });
+
+          if (isFatalLaunch) {
+            const fatalMsg = `Worker failed to execute (${workerResult.classification}): ${workerResult.error || 'Subprocess launch error'}`;
+            validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.FAILED);
+            upsertTask({
+              id: taskId,
+              status: TASK_STATES.FAILED,
+              completedAt: new Date().toISOString(),
+              durationMs: Date.now() - executionContext.startTime,
+              error: {
+                code: 'WORKER_EXECUTION_FAILED',
+                classification: workerResult.classification,
+                message: fatalMsg
+              }
+            });
+            emitEvent(TASK_STATES.FAILED, fatalMsg);
+            logger.setStatus('FAILED');
+            logger.save();
+            this.activeExecutions.delete(taskId);
+            return this.getTaskStatus(taskId);
+          }
+        } else {
+          // Record successful worker execution only on code 0
+          recordEvent({
+            eventType: revisionRound === 1 ? EVENT_TYPES.IMPLEMENTATION_SUBMITTED : EVENT_CLASSES.IMPLEMENTATION_REPORT,
+            senderAgentId: workerAgent.id,
+            senderRole: 'worker',
+            recipientAgentId: 'orchestrator',
+            recipientRole: 'coordinator',
+            revisionRound,
+            contractHash: activeContract.contractHash,
+            message: `Worker ${workerAgent.name} finished code implementation (Round ${revisionRound}, Exit Code: 0, Duration: ${(workerResult.durationMs / 1000).toFixed(1)}s)`,
+            payload: {
+              revisionRound,
+              exitCode: 0,
+              durationMs: workerResult.durationMs,
+              timedOut: false,
+              classification: 'STANDARD',
+              stdoutPreview: workerResult.stdoutPreview
+            },
+            executionStage: TASK_STATES.IMPLEMENTING
+          });
+
+          recordEvent({
+            eventType: EVENT_CLASSES.TOOL_ACTIVITY,
+            senderAgentId: workerAgent.id,
+            senderRole: 'worker',
+            recipientAgentId: 'orchestrator',
+            recipientRole: 'coordinator',
+            revisionRound,
+            contractHash: activeContract.contractHash,
+            message: `Tool activity: File editing applied to sandboxed target ${activeContract.targetFiles.join(', ')}`,
+            payload: {
+              targetFiles: activeContract.targetFiles,
+              toolAction: 'file_edit',
+              toolDetails: 'Tool activity: Applied file edits directly to target file within least-privilege sandbox.'
+            },
+            executionStage: TASK_STATES.IMPLEMENTING
+          });
+        }
 
         emitEvent(
           TASK_STATES.IMPLEMENTING,
@@ -792,29 +963,32 @@ class OrchestrationEngine extends EventEmitter {
         upsertTask({ id: taskId, status: TASK_STATES.TESTING });
         emitEvent(TASK_STATES.TESTING, `Running automated verification / test strategy (Round ${revisionRound})...`);
 
-        // Execute specialized platform adapter or language strategy
-        let valRecord = null;
-        try {
-          valRecord = await defaultValidationRouter.validate(task.workspace, activeContract, {
-            taskId,
-            profileId: activeContract.projectProfile,
-            timeoutMs: timeouts.test || 120000
-          });
-        } catch {}
+        // Check deliverable existence (Phase 10.9)
+        const missingTargetFiles = (activeContract.targetFiles || []).filter(tf => !fs.existsSync(path.resolve(task.workspace, tf)));
+        const hasNoChanges = (!comprehensiveDiff || comprehensiveDiff.trim().length === 0) && missingTargetFiles.length > 0;
 
+        let valRecord = null;
         let testEvidence = null;
-        if (valRecord && valRecord.classification !== VALIDATION_STATUSES.VALIDATION_NOT_APPLICABLE) {
+
+        if (hasNoChanges && !task.testCmd) {
+          valRecord = createValidationRecord({
+            strategy: 'deliverable-verification',
+            status: VALIDATION_STATUSES.FAILED_ASSERTION,
+            passed: false,
+            output: `Deliverable verification failed: Target file(s) missing on disk: ${missingTargetFiles.join(', ')}. No workspace file modifications detected.`,
+            projectProfile: activeContract.projectProfile
+          });
           testEvidence = {
-            status: valRecord.classification === VALIDATION_STATUSES.PASSED ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
-            passed: valRecord.passed,
-            command: valRecord.command,
-            exitCode: valRecord.exitCode,
-            durationMs: valRecord.durationMs,
+            status: TEST_STATUSES.TEST_FAILED,
+            passed: false,
+            command: 'deliverable-verification',
+            exitCode: 1,
+            durationMs: 0,
             output: valRecord.output,
-            strategy: `adapter_${activeContract.projectProfile || 'custom'}`,
+            strategy: 'deliverable-verification',
             validationRecord: valRecord
           };
-        } else {
+        } else if (task.testCmd) {
           testEvidence = await executeTestStrategy(task.workspace, activeContract, task.testCmd, {
             timeoutMs: timeouts.test || 120000,
             projectProfile: activeContract.projectProfile
@@ -826,6 +1000,39 @@ class OrchestrationEngine extends EventEmitter {
             command: testEvidence.command,
             projectProfile: activeContract.projectProfile
           });
+        } else {
+          try {
+            valRecord = await defaultValidationRouter.validate(task.workspace, activeContract, {
+              taskId,
+              profileId: activeContract.projectProfile,
+              timeoutMs: timeouts.test || 120000
+            });
+          } catch {}
+
+          if (valRecord && valRecord.classification !== VALIDATION_STATUSES.VALIDATION_NOT_APPLICABLE) {
+            testEvidence = {
+              status: valRecord.classification === VALIDATION_STATUSES.PASSED ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
+              passed: valRecord.passed,
+              command: valRecord.command,
+              exitCode: valRecord.exitCode,
+              durationMs: valRecord.durationMs,
+              output: valRecord.output,
+              strategy: `adapter_${activeContract.projectProfile || 'custom'}`,
+              validationRecord: valRecord
+            };
+          } else {
+            testEvidence = await executeTestStrategy(task.workspace, activeContract, null, {
+              timeoutMs: timeouts.test || 120000,
+              projectProfile: activeContract.projectProfile
+            });
+            valRecord = testEvidence.validationRecord || createValidationRecord({
+              status: testEvidence.status === TEST_STATUSES.TEST_PASSED ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.FAILED_ASSERTION,
+              exitCode: testEvidence.exitCode,
+              output: testEvidence.output,
+              command: testEvidence.command,
+              projectProfile: activeContract.projectProfile
+            });
+          }
         }
         lastTestEvidence = testEvidence;
 

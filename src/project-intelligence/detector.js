@@ -70,10 +70,18 @@ function scanWorkspaceInventory(workspaceRoot) {
  * Analyzes a workspace to identify its profile, build system, and validation plan.
  *
  * @param {string} workspaceRoot Absolute or relative path to project workspace
+ * @param {object} [options]
+ * @param {object} [options.intent] UserIntentSpecification
+ * @param {string} [options.projectRoot] Designated project directory
  * @returns {object} Comprehensive Project Intelligence Report
  */
-function detectProjectIntelligence(workspaceRoot) {
-  const { root, files, directories } = scanWorkspaceInventory(workspaceRoot);
+function detectProjectIntelligence(workspaceRoot, options = {}) {
+  const targetRoot = (options.projectRoot && fs.existsSync(options.projectRoot))
+    ? path.resolve(options.projectRoot)
+    : path.resolve(workspaceRoot);
+  const intent = options.intent || null;
+
+  const { root, files, directories } = scanWorkspaceInventory(targetRoot);
 
   const pkgJsonPath = path.join(root, 'package.json');
   const pkg = readJsonSafe(pkgJsonPath);
@@ -89,6 +97,54 @@ function detectProjectIntelligence(workspaceRoot) {
 
   const hasAndroid = files.some(f => f.includes('AndroidManifest.xml') || f.endsWith('build.gradle') || f.endsWith('build.gradle.kts'));
   const hasDotnet = files.some(f => f.endsWith('.csproj') || f.endsWith('.sln'));
+
+  // Derive planned profile from user intent if provided
+  let plannedProfileId = null;
+  let plannedFramework = 'none';
+  if (intent) {
+    const frameworks = (intent.frameworks || []).map(f => f.toLowerCase());
+    const languages = (intent.languages || []).map(l => l.toLowerCase());
+    if (frameworks.includes('fastapi') && (frameworks.includes('react') || frameworks.includes('frontend') || frameworks.includes('typescript') || frameworks.includes('vite'))) {
+      plannedProfileId = 'fullstack-fastapi-react';
+      plannedFramework = 'fastapi+react';
+    } else if (frameworks.includes('fastapi')) {
+      plannedProfileId = 'python-fastapi';
+      plannedFramework = 'fastapi';
+    } else if (frameworks.includes('flutter')) {
+      plannedProfileId = 'mobile-flutter';
+      plannedFramework = 'flutter';
+    } else if (frameworks.includes('tauri')) {
+      plannedProfileId = 'desktop-tauri';
+      plannedFramework = 'tauri';
+    } else if (frameworks.includes('electron')) {
+      plannedProfileId = 'desktop-electron';
+      plannedFramework = 'electron';
+    } else if (frameworks.includes('next') || frameworks.includes('nextjs')) {
+      plannedProfileId = 'web-fullstack-nextjs';
+      plannedFramework = 'nextjs';
+    } else if (frameworks.includes('react')) {
+      plannedProfileId = 'web-spa-react';
+      plannedFramework = 'react';
+    } else if (frameworks.includes('vue')) {
+      plannedProfileId = 'web-spa-vue';
+      plannedFramework = 'vue';
+    } else if (frameworks.includes('fastify')) {
+      plannedProfileId = 'node-backend-fastify';
+      plannedFramework = 'fastify';
+    } else if (languages.includes('rust')) {
+      plannedProfileId = 'rust-cli';
+      plannedFramework = 'cargo';
+    } else if (languages.includes('go')) {
+      plannedProfileId = 'go-microservice';
+      plannedFramework = 'go-standard';
+    } else if (languages.includes('csharp') || languages.includes('dotnet')) {
+      plannedProfileId = 'dotnet-core-api';
+      plannedFramework = 'aspnetcore';
+    } else if (languages.includes('python')) {
+      plannedProfileId = 'python-cli';
+      plannedFramework = 'python-standard';
+    }
+  }
 
   // Monorepo detection
   let isMonorepo = false;
@@ -108,10 +164,17 @@ function detectProjectIntelligence(workspaceRoot) {
   }
 
   // Profile Determination Heuristics
-  let profileId = 'generic-polyglot';
-  let framework = 'none';
+  let profileId = plannedProfileId || 'generic-polyglot';
+  let framework = plannedFramework;
 
-  if (hasPubspec) {
+  const hasBackendDir = directories.includes('backend') || files.some(f => f.startsWith('backend/'));
+  const hasFrontendDir = directories.includes('frontend') || files.some(f => f.startsWith('frontend/'));
+  const hasReactInSub = files.some(f => f.includes('package.json') && readJsonSafe(path.join(root, f))?.dependencies?.react);
+
+  if ((hasBackendDir && hasFrontendDir) || (hasPyProject && (pkg?.dependencies?.react || hasReactInSub)) || (plannedProfileId === 'fullstack-fastapi-react')) {
+    profileId = 'fullstack-fastapi-react';
+    framework = 'fastapi+react';
+  } else if (hasPubspec) {
     profileId = 'mobile-flutter';
     framework = 'flutter';
   } else if (hasAndroid) {
@@ -136,8 +199,16 @@ function detectProjectIntelligence(workspaceRoot) {
     profileId = 'node-backend-fastify';
     framework = pkg.dependencies?.fastify ? 'fastify' : 'express';
   } else if (files.includes('index.html') && !pkg) {
-    profileId = 'web-static-html';
-    framework = 'vanilla-html';
+    if (plannedProfileId && plannedProfileId !== 'web-static-html') {
+      profileId = plannedProfileId;
+      framework = plannedFramework;
+    } else if (intent?.deliverableType === 'APPLICATION') {
+      profileId = 'generic-polyglot';
+      framework = 'generic';
+    } else {
+      profileId = 'web-static-html';
+      framework = 'vanilla-html';
+    }
   } else if (hasCargo) {
     profileId = 'rust-cli';
     framework = 'cargo';
@@ -169,6 +240,8 @@ function detectProjectIntelligence(workspaceRoot) {
     suggestedTestCommand = 'npm test';
   } else if (profileId === 'python-cli' || profileId === 'python-fastapi') {
     suggestedTestCommand = 'python -m unittest discover';
+  } else if (profileId === 'fullstack-fastapi-react') {
+    suggestedTestCommand = 'python -m unittest discover backend/tests';
   } else if (profileId === 'rust-cli' || profileId === 'desktop-tauri') {
     suggestedTestCommand = 'cargo test';
   }

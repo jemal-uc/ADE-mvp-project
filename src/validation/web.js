@@ -143,8 +143,37 @@ class WebValidationAdapter extends BaseValidationAdapter {
   async validate(workspaceRoot, contract, options = {}) {
     const root = path.resolve(workspaceRoot);
     const targetFiles = contract?.targetFiles || [];
-    const htmlTarget = targetFiles.find(f => f.endsWith('.html')) || 'index.html';
-    const htmlPath = path.join(root, htmlTarget);
+    const htmlTarget = targetFiles.find(f => f.endsWith('.html'));
+
+    let htmlPath = null;
+    let effectiveTargetName = 'index.html';
+    if (htmlTarget) {
+      htmlPath = path.join(root, htmlTarget);
+      effectiveTargetName = htmlTarget;
+    } else {
+      // Only permit fallback to root index.html if explicitly in allowedModifications or targets
+      const candidate = path.join(root, 'index.html');
+      const isAuthorized = (contract?.allowedModifications || []).some(m => m === 'index.html' || m.endsWith('/index.html') || m.endsWith('/**')) ||
+        (contract?.targetFiles || []).some(t => t === 'index.html' || t.endsWith('/index.html') || t.endsWith('/**'));
+      if (isAuthorized && fs.existsSync(candidate)) {
+        htmlPath = candidate;
+        effectiveTargetName = 'index.html';
+      }
+    }
+
+    if (!htmlPath || !fs.existsSync(htmlPath)) {
+      return createValidationRecord({
+        status: VALIDATION_STATUSES.INSUFFICIENT_EVIDENCE,
+        exitCode: 1,
+        output: `Web validation rejected: No authorized HTML target file found for task ${contract?.taskId || options.taskId}. Refusing to test unrelated workspace files.`,
+        command: 'web_target_binding_guard',
+        toolchain: 'html_parser',
+        projectProfile: contract?.projectProfile || 'web-static-html',
+        evidenceSource: this.name,
+        explanation: 'Web validation rejected: no authorized HTML file in contract target files.',
+        suggestedRemediation: 'Ensure the task contract specifies a valid HTML target file within the project boundary.'
+      });
+    }
 
     const staticEval = this.validateStaticHtml(htmlPath, root);
     if (!staticEval.passed) {

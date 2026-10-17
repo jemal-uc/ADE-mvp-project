@@ -169,6 +169,7 @@ function createValidationRecord({
     toolchain,
     exitCode,
     durationMs,
+    output,
     capturedArtifacts,
     classification: normalizedStatus,
     explanation,

@@ -158,6 +158,17 @@ const PROJECT_PROFILES = Object.freeze({
     packagingFormat: 'dotnet_assembly',
     description: 'REST API service built on ASP.NET Core and .NET SDK.'
   },
+  'fullstack-fastapi-react': {
+    id: 'fullstack-fastapi-react',
+    name: 'Full-Stack FastAPI + React Application',
+    platform: 'fullstack',
+    primaryLanguage: 'python/typescript',
+    buildSystem: 'vite+uvicorn',
+    requiredToolchains: ['python', 'node', 'npm', 'browser_runtime'],
+    defaultTargetFiles: ['backend/app/main.py', 'frontend/src/App.tsx'],
+    packagingFormat: 'fullstack_service',
+    description: 'Full-stack application with Python FastAPI backend, SQLite database, and React + TypeScript frontend.'
+  },
   'generic-polyglot': {
     id: 'generic-polyglot',
     name: 'Generic Polyglot Workspace',

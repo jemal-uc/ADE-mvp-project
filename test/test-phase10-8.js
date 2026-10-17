@@ -153,7 +153,7 @@ async function main() {
     });
 
     // 5. API: GET /api/profiles
-    await runTest('5. Fastify Route: GET /api/profiles returns 15 profiles', async () => {
+    await runTest('5. Fastify Route: GET /api/profiles returns 16 profiles', async () => {
       const res = await fastifyApp.inject({
         method: 'GET',
         url: '/api/profiles'
@@ -162,8 +162,8 @@ async function main() {
       assert.strictEqual(res.statusCode, 200);
       const body = JSON.parse(res.payload);
       assert.strictEqual(body.success, true);
-      assert.strictEqual(body.total, 15);
-      assert.strictEqual(body.data.length, 15);
+      assert.strictEqual(body.total, 16);
+      assert.strictEqual(body.data.length, 16);
     });
 
     // 6. API: GET /api/profiles/:id

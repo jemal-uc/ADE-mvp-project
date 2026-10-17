@@ -177,6 +177,12 @@ function getDb(dbPath = null) {
     if (!taskCols.includes('validation_summary_json')) {
       db.exec("ALTER TABLE tasks ADD COLUMN validation_summary_json TEXT");
     }
+    if (!taskCols.includes('user_intent_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN user_intent_json TEXT");
+    }
+    if (!taskCols.includes('project_roots_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN project_roots_json TEXT");
+    }
 
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
     if (!eventCols.includes('schema_version')) {
@@ -334,9 +340,10 @@ function upsertTask(task, db = null) {
         completed_at, duration_ms, roles_json, plan_json, git_diff,
         test_results_json, review_json, error_json, log_path,
         contract_json, scope_json, revision_count, max_revisions, analyst_verification_json,
-        project_intelligence_json, evidence_manifest_json, artifact_manifest_json, validation_summary_json
+        project_intelligence_json, evidence_manifest_json, artifact_manifest_json, validation_summary_json,
+        user_intent_json, project_roots_json
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
@@ -364,7 +371,9 @@ function upsertTask(task, db = null) {
       task.projectIntelligence ? JSON.stringify(task.projectIntelligence) : null,
       task.evidenceManifest ? JSON.stringify(task.evidenceManifest) : null,
       task.artifactManifest ? JSON.stringify(task.artifactManifest) : null,
-      task.validationSummary ? JSON.stringify(task.validationSummary) : null
+      task.validationSummary ? JSON.stringify(task.validationSummary) : null,
+      task.userIntent ? JSON.stringify(task.userIntent) : null,
+      task.projectRoots ? JSON.stringify(task.projectRoots) : null
     );
   } else {
     const update = activeDb.prepare(`
@@ -388,7 +397,9 @@ function upsertTask(task, db = null) {
         project_intelligence_json = COALESCE(?, project_intelligence_json),
         evidence_manifest_json = COALESCE(?, evidence_manifest_json),
         artifact_manifest_json = COALESCE(?, artifact_manifest_json),
-        validation_summary_json = COALESCE(?, validation_summary_json)
+        validation_summary_json = COALESCE(?, validation_summary_json),
+        user_intent_json = COALESCE(?, user_intent_json),
+        project_roots_json = COALESCE(?, project_roots_json)
       WHERE id = ?
     `);
     update.run(
@@ -412,6 +423,8 @@ function upsertTask(task, db = null) {
       task.evidenceManifest ? JSON.stringify(task.evidenceManifest) : null,
       task.artifactManifest ? JSON.stringify(task.artifactManifest) : null,
       task.validationSummary ? JSON.stringify(task.validationSummary) : null,
+      task.userIntent ? JSON.stringify(task.userIntent) : null,
+      task.projectRoots ? JSON.stringify(task.projectRoots) : null,
       task.id
     );
   }
@@ -452,7 +465,9 @@ function getTask(id, db = null) {
     projectIntelligence: row.project_intelligence_json ? JSON.parse(row.project_intelligence_json) : null,
     evidenceManifest: row.evidence_manifest_json ? JSON.parse(row.evidence_manifest_json) : null,
     artifactManifest: row.artifact_manifest_json ? JSON.parse(row.artifact_manifest_json) : null,
-    validationSummary: row.validation_summary_json ? JSON.parse(row.validation_summary_json) : null
+    validationSummary: row.validation_summary_json ? JSON.parse(row.validation_summary_json) : null,
+    userIntent: row.user_intent_json ? JSON.parse(row.user_intent_json) : null,
+    projectRoots: row.project_roots_json ? JSON.parse(row.project_roots_json) : null
   };
 }
 

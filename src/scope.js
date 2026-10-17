@@ -153,8 +153,29 @@ function evaluateScope(workspaceRoot, baselineSnapshot, contract) {
   }
 
   const allowedMods = new Set((contract.allowedModifications || contract.targetFiles || []).map((p) => p.replace(/\\/g, '/')));
+  const allowedDirs = (contract.allowedDirectories || []).map((p) => p.replace(/\\/g, '/'));
   const targetFiles = (contract.targetFiles || []).map((p) => p.replace(/\\/g, '/'));
   const forbiddenPaths = new Set((contract.forbiddenPaths || []).map((p) => p.replace(/\\/g, '/')));
+
+  function isPathAllowed(relPath) {
+    if (allowedMods.has(relPath)) return true;
+
+    // Check directory wildcards in allowedMods (e.g. dir/**)
+    for (const mod of allowedMods) {
+      if (mod.endsWith('/**')) {
+        const prefix = mod.slice(0, -3);
+        if (relPath === prefix || relPath.startsWith(prefix + '/')) return true;
+      }
+    }
+
+    // Check allowedDirectories
+    for (const dir of allowedDirs) {
+      const cleanDir = dir.replace(/\/\*\*$/, '').replace(/\/$/, '');
+      if (relPath === cleanDir || relPath.startsWith(cleanDir + '/')) return true;
+    }
+
+    return false;
+  }
 
   const violations = [];
 
@@ -167,13 +188,13 @@ function evaluateScope(workspaceRoot, baselineSnapshot, contract) {
 
   // 2. Check if modifications or additions exceed allowed scope
   for (const f of modified) {
-    if (!allowedMods.has(f)) {
+    if (!isPathAllowed(f)) {
       violations.push(`Unauthorized file modification: "${f}" was modified but not listed in allowedModifications`);
     }
   }
 
   for (const f of added) {
-    if (!allowedMods.has(f)) {
+    if (!isPathAllowed(f)) {
       violations.push(`Unauthorized file creation: "${f}" was created but not listed in allowedModifications`);
     }
   }
@@ -185,9 +206,17 @@ function evaluateScope(workspaceRoot, baselineSnapshot, contract) {
   // 3. Check if all target files were touched/created
   const missingTargets = [];
   for (const tf of targetFiles) {
-    const touched = added.includes(tf) || modified.includes(tf);
-    if (!touched) {
-      missingTargets.push(tf);
+    if (tf.endsWith('/**')) {
+      const prefix = tf.slice(0, -3);
+      const anyTouched = [...added, ...modified].some(f => f.startsWith(prefix + '/'));
+      if (!anyTouched) {
+        missingTargets.push(tf);
+      }
+    } else {
+      const touched = added.includes(tf) || modified.includes(tf);
+      if (!touched) {
+        missingTargets.push(tf);
+      }
     }
   }
 

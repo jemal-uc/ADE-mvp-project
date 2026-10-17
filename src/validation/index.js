@@ -10,12 +10,14 @@ const { ElectronValidationAdapter } = require('./electron');
 const { AndroidValidationAdapter } = require('./android');
 const { FlutterValidationAdapter } = require('./flutter');
 const { BackendCliValidationAdapter } = require('./backend-cli');
+const { FullStackValidationAdapter } = require('./fullstack');
 const { ArtifactManifest } = require('./artifacts');
 const { createValidationRecord, VALIDATION_STATUSES } = require('../evidence-manifest');
 
 class ValidationRouter {
   constructor() {
     this.adapters = [
+      new FullStackValidationAdapter(),
       new WebValidationAdapter(),
       new PythonValidationAdapter(),
       new TauriValidationAdapter(),

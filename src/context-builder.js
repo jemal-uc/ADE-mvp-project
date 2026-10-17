@@ -188,14 +188,33 @@ ${str}\n`;
  * @returns {string}
  */
 function buildAnalystPrompt(taskPrompt, workspacePath, options = {}) {
+  const userIntent = options.userIntent;
+  const deliverableType = userIntent?.deliverableType || 'APPLICATION';
+
+  let deliverableGuidance = '';
+  if (deliverableType === 'APPLICATION') {
+    deliverableGuidance = `
+DELIVERABLE INTEGRITY MANDATE:
+The user has requested a working APPLICATION or software deliverable.
+You MUST plan actual source code files, entrypoints, and runtime configurations.
+STRICTLY FORBIDDEN: Planning ONLY documentation, plans, or contract files (such as "implementation-contract.json", "plan.md", or "README.md").
+Any plan targeting only non-executable documentation or contract documents will be REJECTED by the intent validator.`;
+  }
+
   return `You are a Senior System Analyst and Software Architect.
 Analyze the repository in the current working directory to plan the following task:
 "${taskPrompt}"
+${deliverableGuidance}
 
 Produce a structured JSON implementation task adhering strictly to this schema:
 {
   "taskId": "TASK-${Date.now()}",
-  "targetFile": "path/to/target/file.js",
+  "targetFile": "primary/entrypoint/file.py",
+  "targetFiles": [
+    "primary/entrypoint/file.py",
+    "supporting/component/file.tsx"
+  ],
+  "allowedDirectories": ["project-directory-if-applicable"],
   "taskDescription": "Clear description of the feature or fix",
   "acceptanceCriteria": [
     "Specific verifiable criterion 1",
@@ -205,10 +224,11 @@ Produce a structured JSON implementation task adhering strictly to this schema:
 }
 
 CRITICAL RULES:
-1. Target file MUST be a local file path inside the current workspace.
+1. Target file(s) MUST be local file paths inside the designated project root or current workspace.
 2. Provide explicit, unambiguous acceptance criteria that can be evaluated against a git diff.
 3. Return ONLY the raw JSON object. Do not include markdown codeblocks or surrounding conversational text.
-4. Do NOT instruct the worker to run terminal commands, shell commands, or test runners. Focus instructions strictly on the file edits to make in the target file. Testing is executed separately by the orchestrator.`;
+4. Do NOT instruct the worker to run terminal commands, shell commands, or test runners. Focus instructions strictly on the file edits to make in the target file(s). Testing is executed separately by the orchestrator.
+5. If the project is multi-file or modular, specify all necessary implementation files in "targetFiles" and designate "allowedDirectories".`;
 }
 
 /**
@@ -223,10 +243,17 @@ CRITICAL RULES:
  */
 function buildWorkerPrompt({ contract, taskPlan, validatedTargetFile, revisionFeedback = null, options = {} }) {
   const originalRequest = contract?.originalRequest || taskPlan.taskDescription;
-  const allowedMods = contract?.allowedModifications || [validatedTargetFile];
+  const targetFiles = contract?.targetFiles?.length ? contract.targetFiles : [validatedTargetFile];
+  const allowedMods = contract?.allowedModifications || targetFiles;
+  const allowedDirs = contract?.allowedDirectories || [];
   const forbidden = contract?.forbiddenPaths || [];
 
   const feedbackSection = formatRevisionFeedback(revisionFeedback);
+
+  let directoryNotice = '';
+  if (allowedDirs.length > 0) {
+    directoryNotice = `\nALLOWED PROJECT DIRECTORIES:\n${allowedDirs.map(d => `- ${d} (all files within this directory are authorized)`).join('\n')}\n`;
+  }
 
   return `You are the Implementation Worker.
 Do not inspect, read, or mutate any external files or directories outside this project.
@@ -234,9 +261,9 @@ Do not inspect, read, or mutate any external files or directories outside this p
 ORIGINAL USER REQUEST:
 "${originalRequest}"
 
-TARGET FILE:
-${validatedTargetFile}
-
+TARGET FILE(S):
+${targetFiles.join(', ')}
+${directoryNotice}
 IMPLEMENTATION INSTRUCTIONS:
 ${taskPlan.implementationInstructions}
 
@@ -244,8 +271,8 @@ ACCEPTANCE CRITERIA:
 ${taskPlan.acceptanceCriteria.map((c) => `- ${typeof c === 'string' ? c : (c.description || JSON.stringify(c))}`).join('\n')}
 ${feedbackSection}
 STRICT EXECUTION BOUNDARIES:
-1. ONLY modify or create the allowed target file(s): ${allowedMods.join(', ')}
-2. DO NOT modify or create any other files${forbidden.length > 0 ? ` (explicitly forbidden: ${forbidden.join(', ')})` : ''}.
+1. ONLY modify or create the allowed target file(s)${allowedDirs.length > 0 ? ` or files inside allowed directories: ${allowedDirs.join(', ')}` : ''}: ${allowedMods.join(', ')}
+2. DO NOT modify or create any other files outside authorized boundaries${forbidden.length > 0 ? ` (explicitly forbidden: ${forbidden.join(', ')})` : ''}.
 3. Satisfy the user request exactly without introducing unwanted features, extraneous operations, or code regressions.
 4. CRITICAL: Do NOT execute shell commands or test runners in the terminal. Apply file edits directly using file tools.`;
 }

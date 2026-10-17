@@ -28,6 +28,7 @@ function computeContractHash(contractData) {
     workspaceRoot: contractData.workspaceRoot,
     targetFiles: (contractData.targetFiles || []).slice().sort(),
     allowedModifications: (contractData.allowedModifications || []).slice().sort(),
+    allowedDirectories: (contractData.allowedDirectories || []).slice().sort(),
     forbiddenPaths: (contractData.forbiddenPaths || []).slice().sort(),
     acceptanceCriteria: contractData.acceptanceCriteria || [],
     implementationInstructions: contractData.implementationInstructions || '',
@@ -35,6 +36,7 @@ function computeContractHash(contractData) {
     testStrategy: contractData.testStrategy || null,
     requiredArtifacts: (contractData.requiredArtifacts || []).slice().sort(),
     projectProfile: contractData.projectProfile || 'generic-polyglot',
+    projectRoot: contractData.projectRoot || null,
     platformConstraints: contractData.platformConstraints || null,
     version: CONTRACT_VERSION
   };
@@ -83,6 +85,9 @@ function createTaskContract(params) {
     acceptanceCriteria,
     implementationInstructions,
     allowedModifications: rawAllowed,
+    allowedDirectories: rawAllowedDirs,
+    projectRoot: rawProjectRoot,
+    userIntent: rawUserIntent,
     forbiddenPaths: rawForbidden,
     allowedCommands = [],
     testStrategy = null,
@@ -139,6 +144,11 @@ function createTaskContract(params) {
     ? rawAllowed.map((p) => normalizeRelativePath(workspaceRoot, p))
     : [...validatedTargetFiles];
 
+  // Allowed directories (Phase 10.9)
+  const allowedDirectories = (rawAllowedDirs && Array.isArray(rawAllowedDirs))
+    ? rawAllowedDirs.map((d) => normalizeRelativePath(workspaceRoot, d))
+    : [];
+
   // Forbidden paths default to other existing code files or standard exclusions
   const forbiddenPaths = (rawForbidden && Array.isArray(rawForbidden))
     ? rawForbidden.map((p) => normalizeRelativePath(workspaceRoot, p))
@@ -148,9 +158,12 @@ function createTaskContract(params) {
     taskId,
     originalRequest: originalRequest.trim(),
     workspaceRoot: path.resolve(workspaceRoot),
+    projectRoot: rawProjectRoot ? path.resolve(rawProjectRoot) : path.resolve(workspaceRoot),
+    userIntent: rawUserIntent || null,
     targetFiles: validatedTargetFiles,
     taskDescription: (taskDescription || originalRequest).trim(),
     allowedModifications,
+    allowedDirectories,
     forbiddenPaths,
     acceptanceCriteria: acceptanceCriteria.map((c) => c.trim()),
     implementationInstructions: implementationInstructions.trim(),
@@ -174,6 +187,8 @@ function createTaskContract(params) {
     ...contractData,
     targetFiles: Object.freeze([...contractData.targetFiles]),
     allowedModifications: Object.freeze([...contractData.allowedModifications]),
+    allowedDirectories: Object.freeze([...contractData.allowedDirectories]),
+    userIntent: contractData.userIntent ? Object.freeze({ ...contractData.userIntent }) : null,
     forbiddenPaths: Object.freeze([...contractData.forbiddenPaths]),
     acceptanceCriteria: Object.freeze([...contractData.acceptanceCriteria]),
     allowedCommands: Object.freeze([...contractData.allowedCommands]),
@@ -191,21 +206,32 @@ function createContractFromPlan(plan, originalRequest, workspaceRoot, options = 
     throw new TaskContractError('Analyst plan must be a non-null object.');
   }
 
-  const targetFile = plan.targetFile;
-  if (!targetFile) {
-    throw new TaskContractError('Analyst plan is missing "targetFile".');
+  const targetFilesList = Array.isArray(plan.targetFiles) && plan.targetFiles.length > 0
+    ? plan.targetFiles
+    : plan.targetFile ? [plan.targetFile] : [];
+
+  if (targetFilesList.length === 0) {
+    throw new TaskContractError('Analyst plan is missing "targetFiles" or "targetFile".');
   }
 
+  const allowedDirs = Array.isArray(plan.allowedDirectories) && plan.allowedDirectories.length > 0
+    ? plan.allowedDirectories
+    : (options.allowedDirectories || []);
+
   return createTaskContract({
-    taskId: plan.taskId || `TASK-${Date.now()}`,
+    taskId: plan.taskId || options.taskId || `TASK-${Date.now()}`,
     originalRequest,
     workspaceRoot,
-    targetFiles: [targetFile],
+    targetFiles: targetFilesList,
     taskDescription: plan.taskDescription || originalRequest,
     acceptanceCriteria: plan.acceptanceCriteria,
     implementationInstructions: plan.implementationInstructions || plan.taskDescription || originalRequest,
-    allowedModifications: [targetFile],
+    allowedModifications: plan.allowedModifications || targetFilesList,
+    allowedDirectories: allowedDirs,
+    projectRoot: options.projectRoot || plan.projectRoot || workspaceRoot,
+    userIntent: options.userIntent || plan.userIntent || null,
     testStrategy: plan.testStrategy || { autoDetect: true },
+    requiredArtifacts: plan.requiredArtifacts || targetFilesList,
     projectProfile: options.projectProfile || plan.projectProfile || 'generic-polyglot',
     platformConstraints: options.platformConstraints || plan.platformConstraints || null,
     detectedToolchains: options.detectedToolchains || plan.detectedToolchains || []

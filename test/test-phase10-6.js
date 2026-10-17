@@ -46,14 +46,14 @@ async function main() {
 
   try {
     // 1. Profile Registry: 15 profiles
-    await runTest('1. Profile Registry: 15 specialized profiles registered', () => {
+    await runTest('1. Profile Registry: 16 specialized profiles registered', () => {
       const profilesList = listProfiles();
-      assert.strictEqual(profilesList.length, 15);
-      assert.strictEqual(Object.keys(PROJECT_PROFILES).length, 15);
+      assert.strictEqual(profilesList.length, 16);
+      assert.strictEqual(Object.keys(PROJECT_PROFILES).length, 16);
 
       const expectedIds = [
         'web-spa-react', 'web-spa-vue', 'web-fullstack-nextjs', 'web-static-html',
-        'python-cli', 'python-fastapi', 'desktop-tauri', 'desktop-electron',
+        'python-cli', 'python-fastapi', 'fullstack-fastapi-react', 'desktop-tauri', 'desktop-electron',
         'mobile-android-kotlin', 'mobile-flutter', 'node-backend-fastify',
         'go-microservice', 'dotnet-core-api', 'rust-cli', 'generic-polyglot'
       ];
