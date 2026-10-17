@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { engine } = require('../../engine');
-const { getTaskEvents, getTask } = require('../../db');
+const { getTaskEvents, getTask, getConversationMessages } = require('../../db');
 const { isTerminalState } = require('../../state-machine');
 const { getInterAgentEvents, eventBus } = require('../../events');
 const { getArtifact, listTaskArtifacts } = require('../../artifacts');
@@ -239,6 +239,14 @@ async function taskRoutes(fastify, options) {
       reply.raw.write(`id: ${ev.sequenceNumber}\nevent: inter-agent-event\ndata: ${JSON.stringify(ev)}\n\n`);
     }
 
+    // Replay conversation messages (Phase 10.10)
+    try {
+      const pastMessages = getConversationMessages(id, { afterSequence: validAfterSeq });
+      for (const msg of pastMessages) {
+        reply.raw.write(`id: ${msg.sequenceNumber}\nevent: conversation-message\ndata: ${JSON.stringify(msg)}\n\n`);
+      }
+    } catch {}
+
     // Progress event listener (engine pipeline)
     const progressListener = (payload) => {
       if (payload.taskId === id) {
@@ -264,9 +272,17 @@ async function taskRoutes(fastify, options) {
       }
     };
 
+    // Conversation live message listener (Phase 10.10)
+    const conversationMsgListener = (msg) => {
+      if (msg.taskId === id) {
+        reply.raw.write(`id: ${msg.sequenceNumber}\nevent: conversation-message\ndata: ${JSON.stringify(msg)}\n\n`);
+      }
+    };
+
     engine.on('progress', progressListener);
     engine.on('taskCancelled', cancelListener);
     eventBus.on(`task:${id}`, interAgentListener);
+    eventBus.on(`task:${id}:message`, conversationMsgListener);
 
     // Heartbeat keepalive every 15 seconds
     const heartbeatTimer = setInterval(() => {
@@ -283,6 +299,7 @@ async function taskRoutes(fastify, options) {
       engine.removeListener('progress', progressListener);
       engine.removeListener('taskCancelled', cancelListener);
       eventBus.removeListener(`task:${id}`, interAgentListener);
+      eventBus.removeListener(`task:${id}:message`, conversationMsgListener);
     });
 
     // If task is already in terminal state, inform client

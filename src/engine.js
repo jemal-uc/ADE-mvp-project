@@ -27,6 +27,7 @@ const { CapabilityRouter, defaultCapabilityRouter } = require('./routing');
 const { createUserIntent, validatePlanAgainstIntent, DELIVERABLE_TYPES } = require('./intent');
 const { resolveProjectRoots, prepareProjectDirectory, isPathInsideProject } = require('./project-isolation');
 const { preflightWorkerCheck } = require('./worker');
+const { defaultWorkspaceLockManager } = require('./workspace-lock');
 const {
   DEFAULT_PLANNING_TIMEOUT_MS,
   DEFAULT_WORKER_TIMEOUT_MS,
@@ -48,11 +49,21 @@ const { recordInterAgentEvent, EVENT_TYPES, EVENT_CLASSES } = require('./events'
 const { saveArtifact } = require('./artifacts');
 
 class OrchestrationEngine extends EventEmitter {
-  constructor(registry = defaultRegistry) {
+  constructor(registry = defaultRegistry, lockManager = defaultWorkspaceLockManager) {
     super();
     this.registry = registry;
+    this.lockManager = lockManager;
     this.capabilityRouter = new CapabilityRouter(this.registry);
     this.activeExecutions = new Map(); // taskId -> { activePid, cancelToken, startTime }
+  }
+
+  _finishExecution(taskId, projectRoot) {
+    if (projectRoot) {
+      try {
+        this.lockManager.releaseMutationLock(projectRoot, taskId);
+      } catch {}
+    }
+    this.activeExecutions.delete(taskId);
   }
 
   /**
@@ -319,6 +330,7 @@ class OrchestrationEngine extends EventEmitter {
       });
     } catch {}
     this.emit('taskCancelled', { taskId, reason });
+    this.lockManager.releaseAllByTaskId(taskId);
     this.activeExecutions.delete(taskId);
 
     return { success: true, taskId, status: TASK_STATES.CANCELLED };
@@ -380,6 +392,11 @@ class OrchestrationEngine extends EventEmitter {
     let userIntent = task.userIntent || createUserIntent(task.prompt, { workspace: task.workspace });
     let projectRoots = task.projectRoots || resolveProjectRoots(task.workspace, task.prompt);
     prepareProjectDirectory(projectRoots.projectRoot);
+
+    // Phase 10.10: Exclusive Workspace Mutation Lock
+    this.lockManager.acquireMutationLock(projectRoots.projectRoot, taskId, {
+      taskPrompt: task.prompt
+    });
 
     let projectIntelligence = task.projectIntelligence;
     if (!projectIntelligence) {
@@ -492,7 +509,7 @@ class OrchestrationEngine extends EventEmitter {
           executionStage: TASK_STATES.FAILED
         });
         emitEvent(TASK_STATES.FAILED, errorMsg);
-        this.activeExecutions.delete(taskId);
+        this._finishExecution(taskId, projectRoots?.projectRoot);
         return this.getTaskStatus(taskId);
       }
 
@@ -671,7 +688,7 @@ class OrchestrationEngine extends EventEmitter {
             executionStage: TASK_STATES.IMPLEMENTING
           });
           emitEvent(TASK_STATES.FAILED, preflightMsg);
-          this.activeExecutions.delete(taskId);
+          this._finishExecution(taskId, projectRoots?.projectRoot);
           return this.getTaskStatus(taskId);
         }
 
@@ -794,7 +811,7 @@ class OrchestrationEngine extends EventEmitter {
           emitEvent(TASK_STATES.TIMED_OUT, `Worker agent timed out after ${workerResult.durationMs}ms.`);
           logger.setStatus('TIMED_OUT');
           logger.save();
-          this.activeExecutions.delete(taskId);
+          this._finishExecution(taskId, projectRoots?.projectRoot);
           return this.getTaskStatus(taskId);
         }
 
@@ -843,7 +860,7 @@ class OrchestrationEngine extends EventEmitter {
             emitEvent(TASK_STATES.FAILED, fatalMsg);
             logger.setStatus('FAILED');
             logger.save();
-            this.activeExecutions.delete(taskId);
+            this._finishExecution(taskId, projectRoots?.projectRoot);
             return this.getTaskStatus(taskId);
           }
         } else {
@@ -1471,7 +1488,7 @@ class OrchestrationEngine extends EventEmitter {
           });
         } catch {}
 
-        this.activeExecutions.delete(taskId);
+        this._finishExecution(taskId, projectRoots?.projectRoot);
         return this.getTaskStatus(taskId);
       }
 
@@ -1585,7 +1602,7 @@ class OrchestrationEngine extends EventEmitter {
         });
       } catch {}
 
-      this.activeExecutions.delete(taskId);
+      this._finishExecution(taskId, projectRoots?.projectRoot);
       return this.getTaskStatus(taskId);
 
     } catch (err) {
@@ -1625,7 +1642,7 @@ class OrchestrationEngine extends EventEmitter {
       });
 
       emitEvent(errorStatus, `Task execution failed: ${err.message}`, { error: err.message, code: err.code });
-      this.activeExecutions.delete(taskId);
+      this._finishExecution(taskId, projectRoots?.projectRoot);
       return this.getTaskStatus(taskId);
     }
   }

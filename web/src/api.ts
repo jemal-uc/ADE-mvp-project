@@ -147,6 +147,9 @@ export interface TaskRecord {
     data?: any;
     timestamp: string;
   }>;
+  humanDisposition?: string | null;
+  parentTaskId?: string | null;
+  continuationId?: string | null;
 }
 
 export interface AgentInfo {
@@ -563,6 +566,7 @@ export function subscribeToTaskEvents(
     onCancelled?: (data: any) => void;
     onTerminal?: (data: any) => void;
     onInterAgentEvent?: (event: InterAgentEvent) => void;
+    onConversationMessage?: (message: ConversationMessage) => void;
     onError?: (err: any) => void;
   }
 ): () => void {
@@ -600,6 +604,13 @@ export function subscribeToTaskEvents(
     try {
       const data = JSON.parse(e.data);
       callbacks.onInterAgentEvent?.(data);
+    } catch {}
+  });
+
+  eventSource.addEventListener('conversation-message', (e: MessageEvent) => {
+    try {
+      const data = JSON.parse(e.data);
+      callbacks.onConversationMessage?.(data);
     } catch {}
   });
 
@@ -823,3 +834,300 @@ export async function fetchProfiles(): Promise<{ success: boolean; data: any[] }
   if (!res.ok) throw new Error('Failed to load project profiles.');
   return res.json();
 }
+
+// =============================================================================
+// Phase 10.10: Interactive Agent Chat, Human Approval & Continuations API
+// =============================================================================
+
+export interface ConversationMessage {
+  id: string;
+  conversationId: string;
+  taskId: string;
+  senderType: 'USER' | 'AGENT' | 'SYSTEM' | 'HUMAN_REVIEWER';
+  senderRole: string;
+  messageType: string;
+  content: string;
+  metadata?: any;
+  relatedExecutionId?: string | null;
+  sequenceNumber: number;
+  idempotencyKey?: string | null;
+  createdAt: string;
+}
+
+export interface TimelineItem {
+  id: string;
+  source: 'conversation' | 'inter_agent_event' | 'human_decision';
+  timestamp: string;
+  sequenceNumber: number;
+  senderType: string;
+  senderRole: string;
+  messageType: string;
+  content: string;
+  metadata?: any;
+  relatedExecutionId?: string | null;
+}
+
+export interface HumanDecisionRecord {
+  id: string;
+  taskId: string;
+  decision: string;
+  humanDisposition: string;
+  message: string;
+  exceptions: Array<{ criterion: string; evidence?: string } | string>;
+  actor: string;
+  originalVerdict: string;
+  idempotencyKey?: string | null;
+  createdAt: string;
+}
+
+export interface HumanReviewStatus {
+  taskId: string;
+  status: string;
+  humanDisposition?: string | null;
+  requiresReview: boolean;
+  technicalVerdict: string;
+  unmetCriteria: Array<{
+    criterion: string;
+    satisfied: boolean;
+    evidence: string;
+  }>;
+  decisionHistory: HumanDecisionRecord[];
+}
+
+export interface TaskContinuationRecord {
+  id: string;
+  parentTaskId: string;
+  childTaskId?: string | null;
+  conversationId: string;
+  continuationType: 'REVISION' | 'FOLLOW_UP_FEATURE';
+  status: string;
+  confirmationToken?: string | null;
+  confirmationExpiresAt?: string | null;
+  revisionBudget: number;
+  scopedPlan: {
+    parentTaskId: string;
+    projectRoot: string;
+    targetFiles: string[];
+    userInstructions: string;
+    technicalApproach: string;
+    acceptanceCriteria: string[];
+    baselineFileCount: number;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function fetchTaskConversation(
+  taskId: string,
+  options?: { limit?: number; offset?: number; after?: number }
+): Promise<{
+  taskId: string;
+  count: number;
+  timeline: TimelineItem[];
+}> {
+  const params = new URLSearchParams();
+  if (options?.limit !== undefined) params.set('limit', String(options.limit));
+  if (options?.offset !== undefined) params.set('offset', String(options.offset));
+  if (options?.after !== undefined) params.set('after', String(options.after));
+
+  const url = `/api/tasks/${encodeURIComponent(taskId)}/conversation${params.toString() ? `?${params.toString()}` : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Failed to load task conversation timeline.');
+  return res.json();
+}
+
+export async function sendConversationMessage(
+  taskId: string,
+  message: string,
+  idempotencyKey?: string
+): Promise<{
+  success: boolean;
+  taskId: string;
+  intent: any;
+  question?: ConversationMessage;
+  answer?: ConversationMessage;
+  requiresConfirmation?: boolean;
+  suggestedAction?: string;
+  instructions?: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/conversation/messages`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ message, idempotencyKey })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to send conversation message.');
+  }
+  return res.json();
+}
+
+export async function askAgentQuestion(
+  taskId: string,
+  question: string,
+  idempotencyKey?: string
+): Promise<{
+  success: boolean;
+  taskId: string;
+  question: ConversationMessage;
+  answer: ConversationMessage;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/ask`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ question, idempotencyKey })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to query Coordinator.');
+  }
+  return res.json();
+}
+
+export async function fetchHumanReviewStatus(taskId: string): Promise<HumanReviewStatus> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/human-review`);
+  if (!res.ok) throw new Error('Failed to load human review status.');
+  return res.json();
+}
+
+export async function approveTask(
+  taskId: string,
+  params: {
+    withExceptions?: boolean;
+    exceptions?: any[];
+    message?: string;
+    actor?: string;
+    idempotencyKey?: string;
+  }
+): Promise<{
+  success: boolean;
+  taskId: string;
+  decision: HumanDecisionRecord;
+  task: TaskRecord;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/approve`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to approve task.');
+  }
+  return res.json();
+}
+
+export async function rejectTask(
+  taskId: string,
+  params: {
+    message?: string;
+    actor?: string;
+    idempotencyKey?: string;
+  }
+): Promise<{
+  success: boolean;
+  taskId: string;
+  decision: HumanDecisionRecord;
+  task: TaskRecord;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/reject`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to reject task.');
+  }
+  return res.json();
+}
+
+export async function previewRevision(
+  taskId: string,
+  params: {
+    instructions: string;
+    isFollowUp?: boolean;
+    revisionBudget?: number;
+  }
+): Promise<{
+  success: boolean;
+  continuationId: string;
+  confirmationToken: string;
+  expiresAt: string;
+  scopedPlan: any;
+  reusedProjectRoot: string;
+  existingFilesCount: number;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/revisions/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to preview revision plan.');
+  }
+  return res.json();
+}
+
+export async function confirmRevision(
+  taskId: string,
+  token: string,
+  asyncMode: boolean = true
+): Promise<{
+  success: boolean;
+  continuationId: string;
+  status: string;
+  parentTaskId: string;
+  childTaskId: string;
+  childTask?: TaskRecord;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/revisions/confirm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token, async: asyncMode })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to confirm revision.');
+  }
+  return res.json();
+}
+
+export async function cancelContinuation(
+  taskId: string,
+  tokenOrContinuationId: string
+): Promise<{
+  success: boolean;
+  continuationId: string;
+  status: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/revisions/cancel`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token: tokenOrContinuationId, continuationId: tokenOrContinuationId })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to cancel continuation.');
+  }
+  return res.json();
+}
+
+export async function fetchTaskContinuations(taskId: string): Promise<{
+  parentTaskId: string;
+  count: number;
+  continuations: TaskContinuationRecord[];
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/continuations`);
+  if (!res.ok) throw new Error('Failed to load task continuations.');
+  return res.json();
+}
+

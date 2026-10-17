@@ -1,67 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { InterAgentEvent, ArtifactDetail } from '../api';
-import { fetchTaskArtifact } from '../api';
+import type {
+  InterAgentEvent,
+  TaskRecord,
+  TimelineItem,
+  TaskContinuationRecord
+} from '../api';
+import {
+  fetchTaskConversation,
+  sendConversationMessage,
+  approveTask,
+  rejectTask,
+  previewRevision,
+  confirmRevision,
+  fetchTaskContinuations
+} from '../api';
 
 interface InterAgentConversationViewProps {
   taskId: string;
+  task?: TaskRecord | null;
   events: InterAgentEvent[];
   isLive: boolean;
   currentStage?: string;
   onRefresh: () => void;
-}
-
-function getActiveStageDescription(stage?: string) {
-  if (!stage) return null;
-  const s = stage.toUpperCase();
-  if (s === 'PLANNING') {
-    return {
-      agent: 'OpenAI Codex (Analyst)',
-      text: 'Drafting task contract and defining acceptance criteria...',
-      icon: '🧠',
-      color: '#a855f7'
-    };
-  }
-  if (s === 'IMPLEMENTING') {
-    return {
-      agent: 'Google Antigravity (Implementation Worker)',
-      text: 'Modifying files and writing code in sandbox workspace...',
-      icon: '⚡',
-      color: '#f59e0b'
-    };
-  }
-  if (s === 'VERIFYING') {
-    return {
-      agent: 'OpenAI Codex (Analyst Gate)',
-      text: 'Verifying implementation alignment against task contract...',
-      icon: '🔍',
-      color: '#8b5cf6'
-    };
-  }
-  if (s === 'TESTING') {
-    return {
-      agent: 'Orchestrator Test Harness',
-      text: 'Running workspace test suite...',
-      icon: '🧪',
-      color: '#06b6d4'
-    };
-  }
-  if (s === 'REVIEWING') {
-    return {
-      agent: 'OpenAI Codex (QA Reviewer)',
-      text: 'Evaluating code diff and test evidence for technical approval...',
-      icon: '🧐',
-      color: '#10b981'
-    };
-  }
-  if (s === 'NEEDS_HUMAN_REVIEW') {
-    return {
-      agent: 'Awaiting Human Review',
-      text: 'Task revisions paused. Awaiting human inspection or approval.',
-      icon: '✋',
-      color: '#fbbf24'
-    };
-  }
-  return null;
+  onTaskUpdated?: (updatedTask: TaskRecord) => void;
+  onNavigateTask?: (taskId: string) => void;
 }
 
 function getRoleInfo(role?: string | null) {
@@ -71,38 +33,22 @@ function getRoleInfo(role?: string | null) {
   if (r.includes('analyst')) return { label: 'Analyst', icon: '🧠', color: '#a855f7', bg: 'rgba(168, 85, 247, 0.15)' };
   if (r.includes('worker') || r.includes('implement')) return { label: 'Worker', icon: '⚡', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)' };
   if (r.includes('qa') || r.includes('review')) return { label: 'QA Reviewer', icon: '🔍', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.15)' };
+  if (r.includes('human')) return { label: 'Human Reviewer', icon: '✋', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)' };
   return { label: 'System', icon: '⚙️', color: '#94a3b8', bg: 'rgba(148, 163, 184, 0.15)' };
 }
 
-function getEventClassBadge(eventClass?: string) {
-  const ec = (eventClass || 'SYSTEM_EVENT').toUpperCase();
-  let color = '#38bdf8';
-  if (ec.includes('USER_REQUEST') || ec.includes('USER_TASK')) color = '#3b82f6';
-  else if (ec.includes('DELEGATION')) color = '#ec4899';
-  else if (ec.includes('TASK_PLAN') || ec.includes('PLAN_SUBMITTED') || ec.includes('ANALYST_INSTRUCTION')) color = '#a855f7';
-  else if (ec.includes('ANALYST_VERIFICATION')) color = '#8b5cf6';
-  else if (ec.includes('IMPLEMENTATION_REPORT') || ec.includes('IMPLEMENTATION_SUBMITTED') || ec.includes('WORKER_RESPONSE')) color = '#f59e0b';
-  else if (ec.includes('IMPLEMENTATION_PROGRESS')) color = '#d97706';
-  else if (ec.includes('TOOL_ACTIVITY')) color = '#eab308';
-  else if (ec.includes('TEST_RESULT')) color = '#06b6d4';
-  else if (ec.includes('QA_FINDING') || ec.includes('QA_FEEDBACK')) color = '#0284c7';
-  else if (ec.includes('TECHNICAL_APPROVAL') || ec.includes('APPROVED')) color = '#10b981';
-  else if (ec.includes('REVISION_REQUEST')) color = '#f97316';
-  else if (ec.includes('REVISION_RESPONSE')) color = '#eab308';
-  else if (ec.includes('ESCALATION')) color = '#ef4444';
-  else if (ec.includes('REJECTED') || ec.includes('ERROR')) color = '#ef4444';
-  else if (ec.includes('SYSTEM')) color = '#64748b';
-  return { label: ec, color };
-}
-
-function formatBytes(bytes?: number): string {
-  if (!bytes || bytes === 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  return `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-function getCollaborationStatusInfo(isLive: boolean, currentStage?: string) {
+function getCollaborationStatusInfo(isLive: boolean, currentStage?: string, humanDisposition?: string | null) {
   const stage = (currentStage || '').toUpperCase();
+  if (humanDisposition) {
+    return {
+      label: `HUMAN: ${humanDisposition}`,
+      dotColor: '#10b981',
+      color: '#34d399',
+      bg: 'rgba(16, 185, 129, 0.15)',
+      border: 'rgba(16, 185, 129, 0.3)',
+      pulse: false
+    };
+  }
   if (isLive) {
     return {
       label: 'LIVE COLLABORATION',
@@ -113,9 +59,19 @@ function getCollaborationStatusInfo(isLive: boolean, currentStage?: string) {
       pulse: true
     };
   }
+  if (stage === 'NEEDS_HUMAN_REVIEW') {
+    return {
+      label: 'REVIEW REQUIRED',
+      dotColor: '#f59e0b',
+      color: '#fbbf24',
+      bg: 'rgba(245, 158, 11, 0.15)',
+      border: 'rgba(245, 158, 11, 0.3)',
+      pulse: true
+    };
+  }
   if (stage === 'COMPLETED') {
     return {
-      label: 'TASK COMPLETED (ARCHIVED)',
+      label: 'COMPLETED',
       dotColor: '#38bdf8',
       color: '#38bdf8',
       bg: 'rgba(56, 189, 248, 0.15)',
@@ -125,7 +81,7 @@ function getCollaborationStatusInfo(isLive: boolean, currentStage?: string) {
   }
   if (stage === 'FAILED') {
     return {
-      label: 'TASK FAILED (ARCHIVED)',
+      label: 'FAILED',
       dotColor: '#ef4444',
       color: '#f87171',
       bg: 'rgba(239, 68, 68, 0.15)',
@@ -133,103 +89,192 @@ function getCollaborationStatusInfo(isLive: boolean, currentStage?: string) {
       pulse: false
     };
   }
-  if (stage === 'NEEDS_HUMAN_REVIEW') {
-    return {
-      label: 'AWAITING HUMAN REVIEW',
-      dotColor: '#f59e0b',
-      color: '#fbbf24',
-      bg: 'rgba(245, 158, 11, 0.15)',
-      border: 'rgba(245, 158, 11, 0.3)',
-      pulse: true
-    };
-  }
-  if (stage === 'CANCELLED' || stage === 'TIMED_OUT' || stage === 'BLOCKED') {
-    return {
-      label: `TASK ${stage} (ARCHIVED)`,
-      dotColor: '#94a3b8',
-      color: '#94a3b8',
-      bg: 'rgba(148, 163, 184, 0.15)',
-      border: 'rgba(148, 163, 184, 0.3)',
-      pulse: false
-    };
-  }
   return {
-    label: 'COLLABORATION ROOM (IDLE)',
-    dotColor: '#64748b',
+    label: stage || 'IDLE',
+    dotColor: '#94a3b8',
     color: '#94a3b8',
-    bg: 'rgba(100, 116, 139, 0.15)',
-    border: 'rgba(100, 116, 139, 0.3)',
+    bg: 'rgba(148, 163, 184, 0.15)',
+    border: 'rgba(148, 163, 184, 0.3)',
     pulse: false
   };
 }
 
+/**
+ * Formats message text with highlighted epistemic tags: [VERIFIED], [REPORTED], [NOT_EXECUTED], [UNKNOWN].
+ */
+function renderFormattedContent(text: string) {
+  if (!text) return null;
+
+  const parts = text.split(/(\[(?:VERIFIED|REPORTED|NOT_EXECUTED|UNKNOWN)\])/g);
+
+  return parts.map((part, i) => {
+    if (part === '[VERIFIED]') {
+      return (
+        <span
+          key={i}
+          style={{
+            backgroundColor: 'rgba(16, 185, 129, 0.2)',
+            color: '#34d399',
+            padding: '0.1rem 0.4rem',
+            borderRadius: '4px',
+            fontWeight: 700,
+            fontSize: '0.85em',
+            marginRight: '0.2rem'
+          }}
+        >
+          ✓ VERIFIED
+        </span>
+      );
+    }
+    if (part === '[REPORTED]') {
+      return (
+        <span
+          key={i}
+          style={{
+            backgroundColor: 'rgba(245, 158, 11, 0.2)',
+            color: '#fbbf24',
+            padding: '0.1rem 0.4rem',
+            borderRadius: '4px',
+            fontWeight: 700,
+            fontSize: '0.85em',
+            marginRight: '0.2rem'
+          }}
+        >
+          ℹ REPORTED
+        </span>
+      );
+    }
+    if (part === '[NOT_EXECUTED]') {
+      return (
+        <span
+          key={i}
+          style={{
+            backgroundColor: 'rgba(56, 189, 248, 0.2)',
+            color: '#38bdf8',
+            padding: '0.1rem 0.4rem',
+            borderRadius: '4px',
+            fontWeight: 700,
+            fontSize: '0.85em',
+            marginRight: '0.2rem'
+          }}
+        >
+          ○ NOT EXECUTED
+        </span>
+      );
+    }
+    if (part === '[UNKNOWN]') {
+      return (
+        <span
+          key={i}
+          style={{
+            backgroundColor: 'rgba(148, 163, 184, 0.2)',
+            color: '#94a3b8',
+            padding: '0.1rem 0.4rem',
+            borderRadius: '4px',
+            fontWeight: 700,
+            fontSize: '0.85em',
+            marginRight: '0.2rem'
+          }}
+        >
+          ? UNKNOWN
+        </span>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
 export const InterAgentConversationView: React.FC<InterAgentConversationViewProps> = ({
   taskId,
+  task,
   events,
   isLive,
   currentStage,
-  onRefresh
+  onRefresh,
+  onTaskUpdated,
+  onNavigateTask
 }) => {
-  const activeStageDesc = getActiveStageDescription(currentStage);
-  const statusInfo = getCollaborationStatusInfo(isLive, currentStage);
+  const statusInfo = getCollaborationStatusInfo(isLive, currentStage, task?.humanDisposition);
+
+  // Filters & State
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
-  const [classFilter, setClassFilter] = useState<string>('ALL');
-  const [roundFilter, setRoundFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [autoScroll, setAutoScroll] = useState<boolean>(true);
   const [hasNewMessages, setHasNewMessages] = useState<boolean>(false);
-  const [activeArtifact, setActiveArtifact] = useState<{ id: string; name: string } | null>(null);
-  const [artifactDetail, setArtifactDetail] = useState<ArtifactDetail | null>(null);
-  const [artifactLoading, setArtifactLoading] = useState<boolean>(false);
-  const [artifactError, setArtifactError] = useState<string | null>(null);
-  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+
+  // Chat composer state
+  const [inputText, setInputText] = useState<string>('');
+  const [isSending, setIsSending] = useState<boolean>(false);
+  const [composerFeedback, setComposerFeedback] = useState<{
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+
+  // Modals state
+  const [showApprovalModal, setShowApprovalModal] = useState<boolean>(false);
+  const [approvalExceptions, setApprovalExceptions] = useState<string[]>([]);
+  const [approvalNotes, setApprovalNotes] = useState<string>('');
+  const [approvalSubmitting, setApprovalSubmitting] = useState<boolean>(false);
+
+  const [showRevisionModal, setShowRevisionModal] = useState<boolean>(false);
+  const [revisionInstructions, setRevisionInstructions] = useState<string>('');
+  const [revisionPreview, setRevisionPreview] = useState<any | null>(null);
+  const [revisionLoading, setRevisionLoading] = useState<boolean>(false);
+
+  const [showRejectionModal, setShowRejectionModal] = useState<boolean>(false);
+  const [rejectionNotes, setRejectionNotes] = useState<string>('');
+  const [rejectionSubmitting, setRejectionSubmitting] = useState<boolean>(false);
+
+  // Continuations lineage
+  const [continuations, setContinuations] = useState<TaskContinuationRecord[]>([]);
+
+  // Unified timeline combining inter-agent events and conversation messages
+  const [unifiedTimeline, setUnifiedTimeline] = useState<TimelineItem[]>([]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const prevCountRef = useRef<number>(events.length);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const prevCountRef = useRef<number>(0);
 
-  // Discover all distinct revision rounds present in events
-  const rounds = Array.from(new Set(events.map((e) => e.revisionRound || 1))).sort((a, b) => a - b);
+  // Load timeline & continuations on mount / taskId change
+  const loadConversationData = () => {
+    fetchTaskConversation(taskId)
+      .then((res) => {
+        setUnifiedTimeline(res.timeline || []);
+      })
+      .catch(() => {});
 
-  // Filter events
-  const filteredEvents = events.filter((ev) => {
-    const sRole = (ev.senderRole || ev.source_agent || '').toUpperCase();
-    const rRole = (ev.recipientRole || ev.target_agent || '').toUpperCase();
-    const evClass = (ev.eventType || ev.event_type || '').toUpperCase();
-    const round = ev.revisionRound || 1;
-    const msg = (ev.content || ev.message || '').toLowerCase();
-    const agentFrom = (ev.sourceAgent || ev.source_agent || '').toLowerCase();
-    const agentTo = (ev.targetAgent || ev.target_agent || '').toLowerCase();
+    fetchTaskContinuations(taskId)
+      .then((res) => {
+        setContinuations(res.continuations || []);
+      })
+      .catch(() => {});
+  };
 
-    if (roundFilter !== 'ALL') {
-      if (round !== Number(roundFilter)) return false;
+  useEffect(() => {
+    loadConversationData();
+  }, [taskId]);
+
+  // When events prop updates, refresh timeline
+  useEffect(() => {
+    fetchTaskConversation(taskId)
+      .then((res) => {
+        setUnifiedTimeline(res.timeline || []);
+      })
+      .catch(() => {});
+  }, [events.length, taskId]);
+
+  // Initialize approval exceptions from task unmet criteria if any
+  useEffect(() => {
+    if (task?.analystVerification?.criteriaEvaluations) {
+      const unmet = task.analystVerification.criteriaEvaluations
+        .filter((c) => !c.satisfied)
+        .map((c) => `${c.criterion} (${c.evidence || 'Unsatisfied'})`);
+      setApprovalExceptions(unmet);
     }
+  }, [task]);
 
-    if (roleFilter !== 'ALL') {
-      const matchRole = sRole.includes(roleFilter) || rRole.includes(roleFilter);
-      if (!matchRole) return false;
-    }
-
-    if (classFilter !== 'ALL') {
-      if (!evClass.includes(classFilter)) return false;
-    }
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
-      const matchSearch =
-        msg.includes(q) ||
-        agentFrom.includes(q) ||
-        agentTo.includes(q) ||
-        evClass.toLowerCase().includes(q) ||
-        (ev.decisionExplanation?.summary || '').toLowerCase().includes(q) ||
-        (ev.decisionExplanation?.rationale || '').toLowerCase().includes(q);
-      if (!matchSearch) return false;
-    }
-
-    return true;
-  });
-
-  // Handle scroll detection
+  // Auto-scroll logic
   const handleScroll = () => {
     if (!containerRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
@@ -242,17 +287,16 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
     }
   };
 
-  // Auto-scroll on new messages
   useEffect(() => {
-    if (events.length > prevCountRef.current) {
+    if (unifiedTimeline.length > prevCountRef.current) {
       if (autoScroll) {
         bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
       } else {
         setHasNewMessages(true);
       }
     }
-    prevCountRef.current = events.length;
-  }, [events, autoScroll]);
+    prevCountRef.current = unifiedTimeline.length;
+  }, [unifiedTimeline.length, autoScroll]);
 
   const scrollToBottom = () => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -260,35 +304,161 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
     setHasNewMessages(false);
   };
 
-  const handleOpenArtifact = async (art: { id: string; name: string }) => {
-    setActiveArtifact(art);
-    setArtifactLoading(true);
-    setArtifactError(null);
-    setCopyStatus(null);
+  // Chat message submit
+  const handleSendMessage = async () => {
+    if (!inputText.trim() || isSending) return;
+
+    const message = inputText.trim();
+    setInputText('');
+    setIsSending(true);
+    setComposerFeedback(null);
+
+    const idempotencyKey = `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
     try {
-      const detail = await fetchTaskArtifact(taskId, art.id);
-      setArtifactDetail(detail);
+      const res = await sendConversationMessage(taskId, message, idempotencyKey);
+      if (res.suggestedAction === 'APPROVE_RESULT') {
+        setShowApprovalModal(true);
+      } else if (res.suggestedAction === 'REQUEST_REVISION') {
+        setRevisionInstructions(message);
+        setShowRevisionModal(true);
+      } else if (res.suggestedAction === 'REJECT_RESULT') {
+        setShowRejectionModal(true);
+      }
+
+      // Refresh timeline immediately
+      loadConversationData();
+      onRefresh();
     } catch (err: any) {
-      setArtifactError(err.message || 'Failed to load artifact content.');
+      setComposerFeedback({
+        type: 'error',
+        message: err.message || 'Failed to send message.'
+      });
+      setInputText(message); // restore
     } finally {
-      setArtifactLoading(false);
+      setIsSending(false);
     }
   };
 
-  const copyArtifactContent = () => {
-    if (!artifactDetail?.content) return;
-    navigator.clipboard.writeText(artifactDetail.content).then(() => {
-      setCopyStatus('Copied!');
-      setTimeout(() => setCopyStatus(null), 2000);
-    });
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSendMessage();
+    }
   };
 
+  // Quick Prompt click
+  const handleQuickPrompt = (promptText: string) => {
+    setInputText(promptText);
+    textareaRef.current?.focus();
+  };
+
+  // Approval Submission
+  const handleConfirmApproval = async () => {
+    setApprovalSubmitting(true);
+    try {
+      const withExceptions = approvalExceptions.length > 0;
+      const res = await approveTask(taskId, {
+        withExceptions,
+        exceptions: approvalExceptions,
+        message: approvalNotes || (withExceptions ? 'Accepted with known exceptions.' : 'Approved by human reviewer.'),
+        idempotencyKey: `appr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      });
+
+      setShowApprovalModal(false);
+      onTaskUpdated?.(res.task);
+      loadConversationData();
+      onRefresh();
+    } catch (err: any) {
+      alert(`Approval error: ${err.message}`);
+    } finally {
+      setApprovalSubmitting(false);
+    }
+  };
+
+  // Rejection Submission
+  const handleConfirmRejection = async () => {
+    setRejectionSubmitting(true);
+    try {
+      const res = await rejectTask(taskId, {
+        message: rejectionNotes || 'Task outcome rejected by human reviewer.',
+        idempotencyKey: `rej-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      });
+
+      setShowRejectionModal(false);
+      onTaskUpdated?.(res.task);
+      loadConversationData();
+      onRefresh();
+    } catch (err: any) {
+      alert(`Rejection error: ${err.message}`);
+    } finally {
+      setRejectionSubmitting(false);
+    }
+  };
+
+  // Revision Preview
+  const handlePreviewRevision = async () => {
+    if (!revisionInstructions.trim()) return;
+    setRevisionLoading(true);
+    try {
+      const preview = await previewRevision(taskId, {
+        instructions: revisionInstructions.trim(),
+        revisionBudget: 2
+      });
+      setRevisionPreview(preview);
+    } catch (err: any) {
+      alert(`Preview failed: ${err.message}`);
+    } finally {
+      setRevisionLoading(false);
+    }
+  };
+
+  // Revision Confirm
+  const handleConfirmRevisionExecution = async () => {
+    if (!revisionPreview?.confirmationToken) return;
+    setRevisionLoading(true);
+    try {
+      const result = await confirmRevision(taskId, revisionPreview.confirmationToken, true);
+      setShowRevisionModal(false);
+      setRevisionPreview(null);
+      loadConversationData();
+      onRefresh();
+      alert(`Revision confirmed! Spawned child continuation task: ${result.childTaskId}`);
+      if (result.childTaskId && onNavigateTask) {
+        onNavigateTask(result.childTaskId);
+      }
+    } catch (err: any) {
+      alert(`Confirmation failed: ${err.message}`);
+    } finally {
+      setRevisionLoading(false);
+    }
+  };
+
+  // Filter unified timeline items
+  const filteredTimeline = unifiedTimeline.filter((item) => {
+    const sRole = (item.senderRole || '').toUpperCase();
+    const msg = (item.content || '').toLowerCase();
+
+    if (roleFilter !== 'ALL') {
+      if (!sRole.includes(roleFilter)) return false;
+    }
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      if (!msg.includes(q) && !sRole.includes(q.toUpperCase())) return false;
+    }
+
+    return true;
+  });
+
+  const isHumanReviewRequired = (task?.status === 'NEEDS_HUMAN_REVIEW' || currentStage === 'NEEDS_HUMAN_REVIEW') && !task?.humanDisposition;
+
   return (
-    <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', minHeight: '650px', position: 'relative' }}>
+    <div className="card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', minHeight: '750px', position: 'relative' }}>
       {/* Collaboration Room Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.85rem' }}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
             <h2 style={{ fontSize: '1.25rem', color: '#fff', margin: 0, fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <span>💬</span> Multi-Agent Collaboration Room
             </h2>
@@ -312,15 +482,46 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
                   height: '7px',
                   borderRadius: '50%',
                   backgroundColor: statusInfo.dotColor,
-                  boxShadow: statusInfo.pulse ? `0 0 8px ${statusInfo.dotColor}` : 'none',
-                  animation: statusInfo.pulse ? 'pulse 2s infinite' : 'none'
+                  boxShadow: statusInfo.pulse ? `0 0 8px ${statusInfo.dotColor}` : 'none'
                 }}
               />
               {statusInfo.label}
             </div>
+
+            {task?.analystVerification?.verdict && (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '0.2rem 0.5rem',
+                  borderRadius: '6px',
+                  backgroundColor: task.analystVerification.verdict === 'ALIGNED' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)',
+                  color: task.analystVerification.verdict === 'ALIGNED' ? '#34d399' : '#f87171',
+                  border: `1px solid ${task.analystVerification.verdict === 'ALIGNED' ? '#10b981' : '#ef4444'}`,
+                  fontWeight: 600
+                }}
+              >
+                Analyst Gate: {task.analystVerification.verdict}
+              </span>
+            )}
+
+            {task?.humanDisposition && (
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  padding: '0.2rem 0.5rem',
+                  borderRadius: '6px',
+                  backgroundColor: 'rgba(245, 158, 11, 0.2)',
+                  color: '#fbbf24',
+                  border: '1px solid #f59e0b',
+                  fontWeight: 600
+                }}
+              >
+                Human Disposition: {task.humanDisposition}
+              </span>
+            )}
           </div>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: '0.25rem 0 0' }}>
-            Observable, real-time message exchange between Coordinator, Analyst, Implementation Worker, and QA Reviewer.
+            Bidirectional conversation with Coordinator. Ask questions, request revisions, or provide approvals.
           </p>
         </div>
 
@@ -329,13 +530,15 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
             className={`btn ${autoScroll ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setAutoScroll(!autoScroll)}
             style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            title={autoScroll ? 'Click to pause auto-scroll' : 'Click to resume auto-scroll'}
           >
-            {autoScroll ? '⚡ Auto-scroll: ON' : '⏸ Auto-scroll: PAUSED'}
+            {autoScroll ? '⚡ Auto-scroll: ON' : '⏸ Auto-scroll: OFF'}
           </button>
           <button
             className="btn btn-secondary"
-            onClick={onRefresh}
+            onClick={() => {
+              loadConversationData();
+              onRefresh();
+            }}
             style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
           >
             ↻ Refresh
@@ -343,31 +546,120 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
         </div>
       </div>
 
-      {/* Filter Toolbar */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '1rem', alignItems: 'center' }}>
-        {/* Revision Round Filter Pills */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginRight: '0.5rem' }}>
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>Round:</span>
-          <button
-            className={`btn ${roundFilter === 'ALL' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setRoundFilter('ALL')}
-            style={{ fontSize: '0.75rem', padding: '0.2rem 0.55rem', borderRadius: '12px' }}
-          >
-            All Rounds ({events.length})
-          </button>
-          {rounds.map((r) => (
-            <button
-              key={r}
-              className={`btn ${roundFilter === String(r) ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setRoundFilter(String(r))}
-              style={{ fontSize: '0.75rem', padding: '0.2rem 0.55rem', borderRadius: '12px' }}
-            >
-              Round {r} {r > 1 ? '(Rev)' : ''}
-            </button>
+      {/* Task Lineage Breadcrumbs (if continuation or has children) */}
+      {(task?.parentTaskId || continuations.length > 0) && (
+        <div
+          style={{
+            padding: '0.5rem 0.75rem',
+            backgroundColor: 'rgba(148, 163, 184, 0.08)',
+            border: '1px solid var(--border-color)',
+            borderRadius: '6px',
+            marginBottom: '0.85rem',
+            fontSize: '0.8rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>Task Lineage:</span>
+          {task?.parentTaskId && (
+            <>
+              <button
+                className="btn btn-secondary"
+                style={{ fontSize: '0.75rem', padding: '0.15rem 0.45rem' }}
+                onClick={() => onNavigateTask && onNavigateTask(task.parentTaskId!)}
+              >
+                ← Parent: {task.parentTaskId}
+              </button>
+              <span style={{ color: 'var(--text-muted)' }}>→</span>
+            </>
+          )}
+          <span style={{ fontWeight: 700, color: '#fff' }}>Current: {taskId}</span>
+          {continuations.map((cont) => (
+            cont.childTaskId && (
+              <React.Fragment key={cont.id}>
+                <span style={{ color: 'var(--text-muted)' }}>→</span>
+                <button
+                  className="btn btn-secondary"
+                  style={{ fontSize: '0.75rem', padding: '0.15rem 0.45rem' }}
+                  onClick={() => onNavigateTask && onNavigateTask(cont.childTaskId!)}
+                >
+                  Child: {cont.childTaskId} ({cont.continuationType})
+                </button>
+              </React.Fragment>
+            )
           ))}
         </div>
+      )}
 
-        {/* Role Filter */}
+      {/* Prominent Human Review Alert Banner */}
+      {isHumanReviewRequired && (
+        <div
+          style={{
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid #f59e0b',
+            borderRadius: '8px',
+            padding: '1rem',
+            marginBottom: '1rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ fontSize: '1.25rem' }}>⚠️</span>
+                <h3 style={{ margin: 0, color: '#fbbf24', fontSize: '1.05rem', fontWeight: 700 }}>
+                  Your review is required.
+                </h3>
+              </div>
+              <p style={{ margin: '0.35rem 0 0', fontSize: '0.85rem', color: '#e2e8f0' }}>
+                Technical Verdict:{' '}
+                <strong style={{ color: task?.analystVerification?.verdict === 'ALIGNED' ? '#34d399' : '#f87171' }}>
+                  {task?.analystVerification?.verdict || 'MISMATCH'}
+                </strong>
+                . Automated revisions completed. Please inspect the findings and select a decision.
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleQuickPrompt('Why was this task rejected and which criteria failed?')}
+                style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem' }}
+              >
+                💬 Ask Agent
+              </button>
+              <button
+                className="btn btn-warning"
+                onClick={() => {
+                  setRevisionInstructions('');
+                  setShowRevisionModal(true);
+                }}
+                style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem' }}
+              >
+                ⚡ Request Revision
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowApprovalModal(true)}
+                style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem' }}
+              >
+                ✓ Approve With Exceptions
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => setShowRejectionModal(true)}
+                style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem' }}
+              >
+                ✕ Reject Result
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Filter Toolbar */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', marginBottom: '0.85rem', alignItems: 'center' }}>
         <select
           value={roleFilter}
           onChange={(e) => setRoleFilter(e.target.value)}
@@ -381,48 +673,23 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
           }}
         >
           <option value="ALL">All Roles</option>
-          <option value="COORDINATOR">Coordinator / Orchestrator</option>
-          <option value="ANALYST">Analyst</option>
-          <option value="WORKER">Worker / Implementer</option>
-          <option value="QA">QA Reviewer</option>
           <option value="USER">User</option>
+          <option value="COORDINATOR">Coordinator</option>
+          <option value="ANALYST">Analyst</option>
+          <option value="WORKER">Worker</option>
+          <option value="REVIEWER">QA Reviewer</option>
+          <option value="HUMAN">Human Reviewer</option>
           <option value="SYSTEM">System</option>
         </select>
 
-        {/* Message Type Filter */}
-        <select
-          value={classFilter}
-          onChange={(e) => setClassFilter(e.target.value)}
-          style={{
-            backgroundColor: 'var(--bg-secondary)',
-            color: '#fff',
-            border: '1px solid var(--border-color)',
-            borderRadius: '6px',
-            padding: '0.35rem 0.6rem',
-            fontSize: '0.8rem'
-          }}
-        >
-          <option value="ALL">All Message Types</option>
-          <option value="TASK_PLAN">Task Plans</option>
-          <option value="DELEGATION">Delegations</option>
-          <option value="IMPLEMENTATION">Implementation Reports</option>
-          <option value="ANALYST_VERIFICATION">Analyst Verifications</option>
-          <option value="TEST_RESULT">Test Results</option>
-          <option value="QA">QA Findings / Reviews</option>
-          <option value="REVISION">Revision Requests</option>
-          <option value="APPROVAL">Technical Approvals</option>
-          <option value="ESCALATION">Escalations</option>
-        </select>
-
-        {/* Search Input */}
         <input
           type="text"
-          placeholder="Search messages, rationales, agents..."
+          placeholder="Search conversation..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           style={{
             flex: 1,
-            minWidth: '220px',
+            minWidth: '200px',
             backgroundColor: 'var(--bg-secondary)',
             color: '#fff',
             border: '1px solid var(--border-color)',
@@ -432,13 +699,11 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
           }}
         />
 
-        {(roleFilter !== 'ALL' || classFilter !== 'ALL' || roundFilter !== 'ALL' || searchQuery) && (
+        {(roleFilter !== 'ALL' || searchQuery) && (
           <button
             className="btn btn-secondary"
             onClick={() => {
               setRoleFilter('ALL');
-              setClassFilter('ALL');
-              setRoundFilter('ALL');
               setSearchQuery('');
             }}
             style={{ fontSize: '0.75rem', padding: '0.3rem 0.6rem' }}
@@ -448,416 +713,196 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
         )}
       </div>
 
-      {/* Message Feed Container */}
+      {/* Main Conversation Feed */}
       <div
         ref={containerRef}
         onScroll={handleScroll}
         style={{
           flex: 1,
           overflowY: 'auto',
-          maxHeight: '620px',
+          backgroundColor: '#070b14',
+          borderRadius: '8px',
+          padding: '1rem',
+          border: '1px solid var(--border-color)',
           display: 'flex',
           flexDirection: 'column',
           gap: '0.85rem',
-          paddingRight: '0.4rem'
+          maxHeight: '480px'
         }}
       >
-        {filteredEvents.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '4rem 1rem', color: 'var(--text-muted)' }}>
-            <div style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>📭</div>
-            No inter-agent messages match the active filters.
+        {filteredTimeline.length === 0 ? (
+          <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '3rem 1rem' }}>
+            No conversation messages match the current filter.
           </div>
         ) : (
-          (() => {
-            let lastRound = 0;
-            return filteredEvents.map((ev, idx) => {
-              const senderRole = getRoleInfo(ev.senderRole);
-              const recipientRole = getRoleInfo(ev.recipientRole);
-              const badge = getEventClassBadge(ev.eventType || ev.event_type);
-              const messageText = ev.content || ev.message || '';
-              const roundNumber = ev.revisionRound || 1;
-              const explanation = ev.decisionExplanation || ev.payload?.decisionExplanation;
+          filteredTimeline.map((item) => {
+            const roleInfo = getRoleInfo(item.senderRole);
+            const isUser = item.senderType === 'USER';
 
-              // Check if this is an Analyst Verification event
-              const isVerification = (ev.eventType || ev.event_type || '').includes('ANALYST_VERIFICATION');
-              const verdict = ev.payload?.verdict;
-
-              const showRoundDivider = roundNumber > 1 && roundNumber !== lastRound;
-              lastRound = roundNumber;
-
-              return (
-                <React.Fragment key={ev.sequenceNumber || ev.id || idx}>
-                  {showRoundDivider && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        margin: '0.75rem 0',
-                        gap: '0.75rem'
-                      }}
-                    >
-                      <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(245, 158, 11, 0.35)' }} />
-                      <div
-                        style={{
-                          backgroundColor: 'rgba(245, 158, 11, 0.15)',
-                          border: '1px solid rgba(245, 158, 11, 0.4)',
-                          color: '#fbbf24',
-                          padding: '0.25rem 0.75rem',
-                          borderRadius: '12px',
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.4rem',
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.5px'
-                        }}
-                      >
-                        <span>🔄</span>
-                        <span>Revision Round {roundNumber} Triggered</span>
-                      </div>
-                      <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(245, 158, 11, 0.35)' }} />
-                    </div>
-                  )}
-
-                  <div
-                    style={{
-                      backgroundColor: 'var(--bg-secondary)',
-                      border: `1px solid ${senderRole.color}33`,
-                      borderLeft: `4px solid ${senderRole.color}`,
-                      borderRadius: '8px',
-                      padding: '0.9rem 1.1rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.55rem',
-                      transition: 'box-shadow 0.15s ease',
-                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.2)'
-                    }}
-                  >
-                {/* Message Header Bar */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  {/* Sender & Recipient Avatars and Badges */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    {/* Sequence Badge */}
-                    <span
-                      style={{
-                        fontFamily: 'monospace',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        color: 'var(--text-muted)',
-                        backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                        padding: '0.15rem 0.4rem',
-                        borderRadius: '4px'
-                      }}
-                    >
-                      #{ev.sequenceNumber || idx + 1}
-                    </span>
-
-                    {/* Sender Pill */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        backgroundColor: senderRole.bg,
-                        color: senderRole.color,
-                        padding: '0.2rem 0.55rem',
-                        borderRadius: '12px',
-                        fontSize: '0.78rem',
-                        fontWeight: 600
-                      }}
-                    >
-                      <span>{senderRole.icon}</span>
-                      <span>{senderRole.label}</span>
-                      <span style={{ opacity: 0.75, fontSize: '0.72rem' }}>({ev.sourceAgent || ev.source_agent || 'orchestrator'})</span>
-                    </div>
-
-                    {/* Direction Arrow */}
-                    <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>➔</span>
-
-                    {/* Recipient Pill */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        backgroundColor: recipientRole.bg,
-                        color: recipientRole.color,
-                        padding: '0.2rem 0.55rem',
-                        borderRadius: '12px',
-                        fontSize: '0.78rem',
-                        fontWeight: 600
-                      }}
-                    >
-                      <span>{recipientRole.icon}</span>
-                      <span>{recipientRole.label}</span>
-                      <span style={{ opacity: 0.75, fontSize: '0.72rem' }}>({ev.targetAgent || ev.target_agent || 'all'})</span>
-                    </div>
-
-                    {/* Round Pill */}
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 600,
-                        backgroundColor: roundNumber > 1 ? 'rgba(245, 158, 11, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                        color: roundNumber > 1 ? '#fbbf24' : '#34d399',
-                        border: `1px solid ${roundNumber > 1 ? 'rgba(245, 158, 11, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`,
-                        padding: '0.15rem 0.5rem',
-                        borderRadius: '10px'
-                      }}
-                    >
-                      Round {roundNumber} {roundNumber > 1 ? '(Revision)' : ''}
+            return (
+              <div
+                key={item.id}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignSelf: isUser ? 'flex-end' : 'flex-start',
+                  maxWidth: isUser ? '85%' : '92%',
+                  backgroundColor: isUser ? 'rgba(59, 130, 246, 0.12)' : 'var(--bg-secondary)',
+                  border: `1px solid ${isUser ? 'rgba(59, 130, 246, 0.3)' : 'var(--border-color)'}`,
+                  borderRadius: isUser ? '12px 12px 2px 12px' : '12px 12px 12px 2px',
+                  padding: '0.75rem 1rem',
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                }}
+              >
+                {/* Message Header */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', marginBottom: '0.4rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span style={{ fontSize: '1rem' }}>{roleInfo.icon}</span>
+                    <strong style={{ fontSize: '0.82rem', color: roleInfo.color }}>
+                      {roleInfo.label}
+                    </strong>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      #{item.sequenceNumber}
                     </span>
                   </div>
-
-                  {/* Message Type Badge & Timestamp */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 700,
-                        color: badge.color,
-                        backgroundColor: `${badge.color}22`,
-                        border: `1px solid ${badge.color}44`,
-                        padding: '0.15rem 0.5rem',
-                        borderRadius: '4px',
-                        textTransform: 'uppercase'
-                      }}
-                    >
-                      {badge.label}
-                    </span>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                      {ev.createdAt ? new Date(ev.createdAt).toLocaleTimeString() : ''}
-                    </span>
-                  </div>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                    {new Date(item.timestamp).toLocaleTimeString()}
+                  </span>
                 </div>
 
-                {/* Main Message Content */}
-                <div style={{ fontSize: '0.92rem', color: '#e2e8f0', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                  {messageText}
+                {/* Message Content */}
+                <div
+                  style={{
+                    fontSize: '0.88rem',
+                    lineHeight: 1.55,
+                    color: '#e2e8f0',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word'
+                  }}
+                >
+                  {renderFormattedContent(item.content)}
                 </div>
 
-                {/* Verification Verdict Banner (Analyst Verification Gate) */}
-                {isVerification && verdict && (
+                {/* Rationale / Evidence if present in metadata */}
+                {item.metadata?.decisionExplanation?.rationale && (
                   <div
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.75rem',
-                      padding: '0.6rem 0.85rem',
-                      borderRadius: '6px',
-                      backgroundColor:
-                        verdict === 'ALIGNED'
-                          ? 'rgba(16, 185, 129, 0.12)'
-                          : verdict === 'MISMATCH'
-                          ? 'rgba(239, 68, 68, 0.12)'
-                          : 'rgba(234, 179, 8, 0.12)',
-                      border: `1px solid ${
-                        verdict === 'ALIGNED'
-                          ? '#10b981'
-                          : verdict === 'MISMATCH'
-                          ? '#ef4444'
-                          : '#eab308'
-                      }`
+                      marginTop: '0.5rem',
+                      padding: '0.45rem 0.65rem',
+                      backgroundColor: 'rgba(0,0,0,0.25)',
+                      borderRadius: '4px',
+                      fontSize: '0.78rem',
+                      color: 'var(--text-muted)'
                     }}
                   >
-                    <span style={{ fontSize: '1.1rem' }}>
-                      {verdict === 'ALIGNED' ? '✅' : verdict === 'MISMATCH' ? '❌' : '⚠️'}
-                    </span>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.85rem', color: verdict === 'ALIGNED' ? '#34d399' : verdict === 'MISMATCH' ? '#f87171' : '#fde047' }}>
-                        Analyst Verdict: {verdict}
-                      </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        {explanation?.summary || 'Independent verification completed against task contract.'}
-                      </div>
-                    </div>
+                    <strong>Rationale:</strong> {item.metadata.decisionExplanation.rationale}
                   </div>
                 )}
-
-                {/* Structured Decision Explanation Card */}
-                {explanation && (
-                  <div
-                    style={{
-                      backgroundColor: 'rgba(15, 23, 42, 0.6)',
-                      border: '1px solid rgba(148, 163, 184, 0.2)',
-                      borderRadius: '6px',
-                      padding: '0.75rem 0.9rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.4rem'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--accent-blue)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                        🧠 Structured Decision Explanation
-                      </span>
-                      {typeof explanation.confidenceScore === 'number' && (
-                        <span
-                          style={{
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            color: explanation.confidenceScore >= 0.8 ? '#34d399' : '#f59e0b',
-                            backgroundColor: explanation.confidenceScore >= 0.8 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.15)',
-                            padding: '0.15rem 0.5rem',
-                            borderRadius: '10px'
-                          }}
-                        >
-                          {(explanation.confidenceScore * 100).toFixed(0)}% Confidence
-                        </span>
-                      )}
-                    </div>
-
-                    <div style={{ fontSize: '0.84rem', color: '#f1f5f9', fontWeight: 600 }}>
-                      {explanation.summary}
-                    </div>
-
-                    {explanation.rationale && (
-                      <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                        {explanation.rationale}
-                      </div>
-                    )}
-
-                    {explanation.evidence && Array.isArray(explanation.evidence) && explanation.evidence.length > 0 && (
-                      <details style={{ marginTop: '0.2rem' }}>
-                        <summary style={{ fontSize: '0.75rem', color: 'var(--accent-cyan)', cursor: 'pointer', fontWeight: 600 }}>
-                          View Evidence ({explanation.evidence.length} points)
-                        </summary>
-                        <ul style={{ margin: '0.4rem 0 0 1rem', padding: 0, fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                          {explanation.evidence.map((evItem: string, eIdx: number) => (
-                            <li key={eIdx} style={{ marginBottom: '0.2rem' }}>{evItem}</li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                  </div>
-                )}
-
-                {/* Artifact Attachments */}
-                {ev.artifactReferences && ev.artifactReferences.length > 0 && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.2rem' }}>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 600 }}>Attachments:</span>
-                    {ev.artifactReferences.map((art) => (
-                      <button
-                        key={art.id}
-                        onClick={() => handleOpenArtifact(art)}
-                        style={{
-                          backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                          border: '1px solid rgba(56, 189, 248, 0.3)',
-                          borderRadius: '4px',
-                          color: '#38bdf8',
-                          fontSize: '0.75rem',
-                          padding: '0.2rem 0.55rem',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.3rem',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        <span>📄</span>
-                        <span>{art.name}</span>
-                        {art.sizeBytes && (
-                          <span style={{ color: 'var(--text-muted)', fontSize: '0.68rem' }}>({formatBytes(art.sizeBytes)})</span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                </div>
-              </React.Fragment>
+              </div>
             );
-          });
-        })()
-      )}
-
-      {/* Live Active Stage Activity Indicator */}
-      {isLive && activeStageDesc && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            backgroundColor: 'rgba(30, 41, 59, 0.75)',
-            border: `1px solid ${activeStageDesc.color}55`,
-            borderRadius: '8px',
-            padding: '0.75rem 1rem',
-            marginTop: '0.5rem',
-            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.3)'
-          }}
-        >
-          <span style={{ fontSize: '1.25rem' }}>{activeStageDesc.icon}</span>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: activeStageDesc.color }}>
-              {activeStageDesc.agent}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-              {activeStageDesc.text}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-            <span
-              style={{
-                width: '6px',
-                height: '6px',
-                borderRadius: '50%',
-                backgroundColor: activeStageDesc.color,
-                animation: 'pulse 1.4s infinite'
-              }}
-            />
-            <span
-              style={{
-                width: '6px',
-                height: '6px',
-                borderRadius: '50%',
-                backgroundColor: activeStageDesc.color,
-                animation: 'pulse 1.4s infinite 0.2s'
-              }}
-            />
-            <span
-              style={{
-                width: '6px',
-                height: '6px',
-                borderRadius: '50%',
-                backgroundColor: activeStageDesc.color,
-                animation: 'pulse 1.4s infinite 0.4s'
-              }}
-            />
-          </div>
-        </div>
-      )}
-      <div ref={bottomRef} />
+          })
+        )}
+        <div ref={bottomRef} />
       </div>
 
-      {/* Floating Jump to Bottom Button if user scrolled up */}
+      {/* Floating scroll bottom pill */}
       {hasNewMessages && (
         <button
+          className="btn btn-primary"
           onClick={scrollToBottom}
           style={{
             position: 'absolute',
-            bottom: '2rem',
-            right: '2.5rem',
-            backgroundColor: 'var(--accent-blue)',
-            color: '#fff',
-            border: 'none',
+            bottom: '160px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            fontSize: '0.78rem',
+            padding: '0.35rem 0.85rem',
             borderRadius: '20px',
-            padding: '0.5rem 1rem',
-            fontSize: '0.82rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.4)',
-            zIndex: 10,
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.4rem'
+            boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+            zIndex: 10
           }}
         >
-          <span>↓</span> New messages below (Click to scroll)
+          ↓ New messages below
         </button>
       )}
 
-      {/* Artifact Viewer Modal */}
-      {activeArtifact && (
+      {/* Quick Prompts Bar */}
+      <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
+        <button
+          className="btn btn-secondary"
+          onClick={() => handleQuickPrompt('Why was this task rejected?')}
+          style={{ fontSize: '0.75rem', padding: '0.2rem 0.55rem', borderRadius: '12px' }}
+        >
+          🔍 Why was this rejected?
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => handleQuickPrompt('What files were generated?')}
+          style={{ fontSize: '0.75rem', padding: '0.2rem 0.55rem', borderRadius: '12px' }}
+        >
+          📄 What files were generated?
+        </button>
+        <button
+          className="btn btn-secondary"
+          onClick={() => handleQuickPrompt('Which tests actually ran?')}
+          style={{ fontSize: '0.75rem', padding: '0.2rem 0.55rem', borderRadius: '12px' }}
+        >
+          🧪 Which tests ran?
+        </button>
+      </div>
+
+      {/* Interactive Chat Composer */}
+      <div style={{ marginTop: '0.5rem' }}>
+        {composerFeedback && (
+          <div
+            style={{
+              padding: '0.4rem 0.75rem',
+              borderRadius: '6px',
+              fontSize: '0.8rem',
+              marginBottom: '0.4rem',
+              backgroundColor: composerFeedback.type === 'error' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(56, 189, 248, 0.15)',
+              color: composerFeedback.type === 'error' ? '#f87171' : '#38bdf8',
+              border: `1px solid ${composerFeedback.type === 'error' ? '#ef4444' : '#38bdf8'}`
+            }}
+          >
+            {composerFeedback.message}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end' }}>
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            placeholder="Ask Coordinator a question, request a revision, or give approval... (Enter to send, Shift+Enter for newline)"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            disabled={isSending}
+            style={{
+              flex: 1,
+              backgroundColor: 'var(--bg-secondary)',
+              color: '#fff',
+              border: '1px solid var(--border-color)',
+              borderRadius: '8px',
+              padding: '0.6rem 0.85rem',
+              fontSize: '0.88rem',
+              fontFamily: 'inherit',
+              resize: 'none'
+            }}
+          />
+          <button
+            className="btn btn-primary"
+            onClick={handleSendMessage}
+            disabled={isSending || !inputText.trim()}
+            style={{ padding: '0.65rem 1.25rem', fontSize: '0.88rem', height: '58px' }}
+          >
+            {isSending ? 'Sending...' : 'Send ↵'}
+          </button>
+        </div>
+      </div>
+
+      {/* APPROVAL MODAL */}
+      {showApprovalModal && (
         <div
           style={{
             position: 'fixed',
@@ -866,15 +911,11 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
             right: 0,
             bottom: 0,
             backgroundColor: 'rgba(5, 8, 17, 0.8)',
-            backdropFilter: 'blur(4px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             zIndex: 1000,
-            padding: '1.5rem'
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setActiveArtifact(null);
+            padding: '1rem'
           }}
         >
           <div
@@ -883,82 +924,239 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
               border: '1px solid var(--border-color)',
               borderRadius: '10px',
               width: '100%',
-              maxWidth: '850px',
-              maxHeight: '85vh',
-              display: 'flex',
-              flexDirection: 'column',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
-              overflow: 'hidden'
+              maxWidth: '600px',
+              padding: '1.5rem',
+              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.5)'
             }}
           >
-            {/* Modal Header */}
-            <div
-              style={{
-                padding: '1rem 1.25rem',
-                borderBottom: '1px solid var(--border-color)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                backgroundColor: 'var(--bg-card)'
-              }}
-            >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#fff', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <span>📄</span> {activeArtifact.name}
-                </h3>
-                {artifactDetail && (
-                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                    Type: <code>{artifactDetail.artifact.artifactType}</code> | Size: {formatBytes(artifactDetail.artifact.sizeBytes)} | MIME: {artifactDetail.artifact.mimeType}
-                  </div>
-                )}
-              </div>
+            <h3 style={{ margin: '0 0 0.5rem', color: '#fff', fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span>✓</span> Confirm Human Approval
+            </h3>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+              Technical verification verdict (<strong>{task?.analystVerification?.verdict || 'MISMATCH'}</strong>) is immutable and will remain preserved.
+              Your human acceptance disposition will be recorded with the exceptions noted below.
+            </p>
 
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  className="btn btn-secondary"
-                  onClick={copyArtifactContent}
-                  disabled={!artifactDetail?.content}
-                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-                >
-                  {copyStatus || '📋 Copy'}
-                </button>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => setActiveArtifact(null)}
-                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-                >
-                  ✕ Close
-                </button>
+            {approvalExceptions.length > 0 && (
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ fontSize: '0.8rem', fontWeight: 600, color: '#fbbf24', display: 'block', marginBottom: '0.35rem' }}>
+                  Accepted Exceptions (Known Unmet Criteria):
+                </label>
+                <div style={{ maxHeight: '120px', overflowY: 'auto', backgroundColor: '#070b14', padding: '0.5rem', borderRadius: '6px' }}>
+                  {approvalExceptions.map((ex, idx) => (
+                    <div key={idx} style={{ fontSize: '0.8rem', color: '#e2e8f0', marginBottom: '0.25rem' }}>
+                      • {ex}
+                    </div>
+                  ))}
+                </div>
               </div>
+            )}
+
+            <div style={{ marginBottom: '1.25rem' }}>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                Reviewer Notes / Justification:
+              </label>
+              <textarea
+                rows={3}
+                placeholder="e.g. Core functionality fully validated; accepted mobile layout nuance for separate enhancement."
+                value={approvalNotes}
+                onChange={(e) => setApprovalNotes(e.target.value)}
+                style={{
+                  width: '100%',
+                  backgroundColor: '#070b14',
+                  color: '#fff',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '6px',
+                  padding: '0.5rem',
+                  fontSize: '0.85rem'
+                }}
+              />
             </div>
 
-            {/* Modal Content */}
-            <div style={{ padding: '1.25rem', overflowY: 'auto', flex: 1, backgroundColor: '#070b14' }}>
-              {artifactLoading ? (
-                <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-                  Loading artifact content...
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+              <button className="btn btn-secondary" onClick={() => setShowApprovalModal(false)} disabled={approvalSubmitting}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" onClick={handleConfirmApproval} disabled={approvalSubmitting}>
+                {approvalSubmitting ? 'Recording...' : 'Confirm Approval'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REVISION REQUEST MODAL */}
+      {showRevisionModal && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(5, 8, 17, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem'
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '10px',
+              width: '100%',
+              maxWidth: '650px',
+              padding: '1.5rem',
+              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.5)'
+            }}
+          >
+            <h3 style={{ margin: '0 0 0.5rem', color: '#fff', fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span>⚡</span> Request Scoped Revision
+            </h3>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+              Resumes work on the existing project files without regenerating the workspace.
+            </p>
+
+            {!revisionPreview ? (
+              <>
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                    Revision Instructions:
+                  </label>
+                  <textarea
+                    rows={4}
+                    placeholder="e.g. Fix responsive CSS layout in App.css using minmax(0, 360px) and table horizontal scrolling."
+                    value={revisionInstructions}
+                    onChange={(e) => setRevisionInstructions(e.target.value)}
+                    style={{
+                      width: '100%',
+                      backgroundColor: '#070b14',
+                      color: '#fff',
+                      border: '1px solid var(--border-color)',
+                      borderRadius: '6px',
+                      padding: '0.5rem',
+                      fontSize: '0.85rem'
+                    }}
+                  />
                 </div>
-              ) : artifactError ? (
-                <div style={{ color: '#ef4444', padding: '1.5rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', borderRadius: '6px' }}>
-                  {artifactError}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+                  <button className="btn btn-secondary" onClick={() => setShowRevisionModal(false)} disabled={revisionLoading}>
+                    Cancel
+                  </button>
+                  <button
+                    className="btn btn-warning"
+                    onClick={handlePreviewRevision}
+                    disabled={revisionLoading || !revisionInstructions.trim()}
+                  >
+                    {revisionLoading ? 'Generating Plan...' : 'Preview Revision Plan →'}
+                  </button>
                 </div>
-              ) : artifactDetail ? (
-                <pre
-                  style={{
-                    margin: 0,
-                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-                    fontSize: '0.85rem',
-                    lineHeight: 1.5,
-                    color: '#e2e8f0',
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word'
-                  }}
-                >
-                  {artifactDetail.content}
-                </pre>
-              ) : (
-                <div style={{ color: 'var(--text-muted)', textAlign: 'center' }}>No content available.</div>
-              )}
+              </>
+            ) : (
+              <>
+                <div style={{ backgroundColor: '#070b14', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', fontSize: '0.85rem' }}>
+                  <div style={{ color: '#fbbf24', fontWeight: 700, marginBottom: '0.4rem' }}>
+                    Scoped Plan Preview:
+                  </div>
+                  <div>
+                    <strong>Target Files:</strong> {revisionPreview.scopedPlan.targetFiles.join(', ') || 'N/A'}
+                  </div>
+                  <div style={{ marginTop: '0.3rem' }}>
+                    <strong>Reused Project Root:</strong> <code>{revisionPreview.reusedProjectRoot}</code>
+                  </div>
+                  <div style={{ marginTop: '0.3rem' }}>
+                    <strong>Existing Files Preserved:</strong> {revisionPreview.existingFilesCount} files
+                  </div>
+                  <div style={{ marginTop: '0.3rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                    Confirmation token expires at {new Date(revisionPreview.expiresAt).toLocaleTimeString()}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+                  <button className="btn btn-secondary" onClick={() => setRevisionPreview(null)} disabled={revisionLoading}>
+                    ← Edit Instructions
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    onClick={handleConfirmRevisionExecution}
+                    disabled={revisionLoading}
+                  >
+                    {revisionLoading ? 'Launching Worker...' : 'Confirm & Execute Revision'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* REJECTION MODAL */}
+      {showRejectionModal && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(5, 8, 17, 0.8)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem'
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '10px',
+              width: '100%',
+              maxWidth: '550px',
+              padding: '1.5rem',
+              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.5)'
+            }}
+          >
+            <h3 style={{ margin: '0 0 0.5rem', color: '#f87171', fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span>✕</span> Reject Task Outcome
+            </h3>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
+              Records a human rejection disposition for this task.
+            </p>
+
+            <div style={{ marginBottom: '1.25rem' }}>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                Rejection Reason:
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Specify reason for rejecting this deliverable..."
+                value={rejectionNotes}
+                onChange={(e) => setRejectionNotes(e.target.value)}
+                style={{
+                  width: '100%',
+                  backgroundColor: '#070b14',
+                  color: '#fff',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '6px',
+                  padding: '0.5rem',
+                  fontSize: '0.85rem'
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+              <button className="btn btn-secondary" onClick={() => setShowRejectionModal(false)} disabled={rejectionSubmitting}>
+                Cancel
+              </button>
+              <button className="btn btn-danger" onClick={handleConfirmRejection} disabled={rejectionSubmitting}>
+                {rejectionSubmitting ? 'Rejecting...' : 'Confirm Rejection'}
+              </button>
             </div>
           </div>
         </div>

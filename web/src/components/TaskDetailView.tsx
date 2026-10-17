@@ -501,10 +501,15 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
       {activeTab === 'feed' && (
         <InterAgentConversationView
           taskId={taskId}
+          task={task}
           events={interAgentEvents}
           isLive={!isTerminal}
           currentStage={task?.status}
-          onRefresh={() => fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {})}
+          onRefresh={() => {
+            fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {});
+            fetchTaskDetail(taskId).then((res) => setTask(res.task)).catch(() => {});
+          }}
+          onTaskUpdated={(updated) => setTask(updated)}
         />
       )}
 

@@ -148,6 +148,75 @@ function getDb(dbPath = null) {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS conversations (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL UNIQUE,
+      workspace_root TEXT NOT NULL,
+      project_root TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS conversation_messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      sender_type TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      message_type TEXT NOT NULL,
+      content TEXT NOT NULL,
+      metadata_json TEXT,
+      related_execution_id TEXT,
+      sequence_number INTEGER NOT NULL,
+      idempotency_key TEXT UNIQUE,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS human_decisions (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      decision TEXT NOT NULL,
+      human_disposition TEXT NOT NULL,
+      message TEXT NOT NULL,
+      exceptions_json TEXT,
+      actor TEXT NOT NULL DEFAULT 'human-reviewer',
+      original_verdict TEXT NOT NULL,
+      idempotency_key TEXT UNIQUE,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS task_continuations (
+      id TEXT PRIMARY KEY,
+      parent_task_id TEXT NOT NULL,
+      child_task_id TEXT,
+      conversation_id TEXT NOT NULL,
+      continuation_type TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING_CONFIRMATION',
+      confirmation_token TEXT UNIQUE,
+      confirmation_expires_at TEXT,
+      revision_budget INTEGER NOT NULL DEFAULT 2,
+      scoped_plan_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (parent_task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS task_checkpoints (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      execution_id TEXT,
+      project_root TEXT NOT NULL,
+      contract_hash TEXT,
+      workspace_snapshot_json TEXT NOT NULL,
+      evidence_reference TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at);
     CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
@@ -157,9 +226,15 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_agent_events_time ON inter_agent_events(timestamp);
     CREATE INDEX IF NOT EXISTS idx_artifacts_task ON task_artifacts(task_id);
     CREATE INDEX IF NOT EXISTS idx_workspace_roots_status ON authorized_workspace_roots(status);
+    CREATE INDEX IF NOT EXISTS idx_conversations_task ON conversations(task_id);
+    CREATE INDEX IF NOT EXISTS idx_conv_messages_task ON conversation_messages(task_id, sequence_number);
+    CREATE INDEX IF NOT EXISTS idx_human_decisions_task ON human_decisions(task_id);
+    CREATE INDEX IF NOT EXISTS idx_task_continuations_parent ON task_continuations(parent_task_id);
+    CREATE INDEX IF NOT EXISTS idx_task_continuations_token ON task_continuations(confirmation_token);
+    CREATE INDEX IF NOT EXISTS idx_task_checkpoints_task ON task_checkpoints(task_id);
   `);
 
-    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4 / 10.9.1)
+    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4 / 10.9.1 / 10.10)
   try {
     db.exec(`
       CREATE TABLE IF NOT EXISTS authorized_workspace_roots (
@@ -172,6 +247,82 @@ function getDb(dbPath = null) {
         updated_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_workspace_roots_status ON authorized_workspace_roots(status);
+
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL UNIQUE,
+        workspace_root TEXT NOT NULL,
+        project_root TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS conversation_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        sender_type TEXT NOT NULL,
+        sender_role TEXT NOT NULL,
+        message_type TEXT NOT NULL,
+        content TEXT NOT NULL,
+        metadata_json TEXT,
+        related_execution_id TEXT,
+        sequence_number INTEGER NOT NULL,
+        idempotency_key TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS human_decisions (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        human_disposition TEXT NOT NULL,
+        message TEXT NOT NULL,
+        exceptions_json TEXT,
+        actor TEXT NOT NULL DEFAULT 'human-reviewer',
+        original_verdict TEXT NOT NULL,
+        idempotency_key TEXT UNIQUE,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS task_continuations (
+        id TEXT PRIMARY KEY,
+        parent_task_id TEXT NOT NULL,
+        child_task_id TEXT,
+        conversation_id TEXT NOT NULL,
+        continuation_type TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING_CONFIRMATION',
+        confirmation_token TEXT UNIQUE,
+        confirmation_expires_at TEXT,
+        revision_budget INTEGER NOT NULL DEFAULT 2,
+        scoped_plan_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (parent_task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS task_checkpoints (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        execution_id TEXT,
+        project_root TEXT NOT NULL,
+        contract_hash TEXT,
+        workspace_snapshot_json TEXT NOT NULL,
+        evidence_reference TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_conversations_task ON conversations(task_id);
+      CREATE INDEX IF NOT EXISTS idx_conv_messages_task ON conversation_messages(task_id, sequence_number);
+      CREATE INDEX IF NOT EXISTS idx_human_decisions_task ON human_decisions(task_id);
+      CREATE INDEX IF NOT EXISTS idx_task_continuations_parent ON task_continuations(parent_task_id);
+      CREATE INDEX IF NOT EXISTS idx_task_continuations_token ON task_continuations(confirmation_token);
+      CREATE INDEX IF NOT EXISTS idx_task_checkpoints_task ON task_checkpoints(task_id);
     `);
     const taskCols = db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name);
     if (!taskCols.includes('contract_json')) {
@@ -206,6 +357,15 @@ function getDb(dbPath = null) {
     }
     if (!taskCols.includes('project_roots_json')) {
       db.exec("ALTER TABLE tasks ADD COLUMN project_roots_json TEXT");
+    }
+    if (!taskCols.includes('human_disposition')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN human_disposition TEXT");
+    }
+    if (!taskCols.includes('parent_task_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN parent_task_id TEXT");
+    }
+    if (!taskCols.includes('continuation_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN continuation_id TEXT");
     }
 
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
@@ -386,28 +546,28 @@ function upsertTask(task, db = null) {
         test_results_json, review_json, error_json, log_path,
         contract_json, scope_json, revision_count, max_revisions, analyst_verification_json,
         project_intelligence_json, evidence_manifest_json, artifact_manifest_json, validation_summary_json,
-        user_intent_json, project_roots_json
+        user_intent_json, project_roots_json, human_disposition, parent_task_id, continuation_id
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
       task.id,
-      task.prompt,
-      task.workspace,
-      task.testCmd || null,
-      task.status || 'QUEUED',
-      task.createdAt || now,
-      task.updatedAt || now,
-      task.completedAt || null,
-      task.durationMs || null,
+      task.prompt ?? '',
+      task.workspace ?? '',
+      task.testCmd ?? null,
+      task.status ?? 'QUEUED',
+      task.createdAt ?? now,
+      task.updatedAt ?? now,
+      task.completedAt ?? null,
+      task.durationMs ?? null,
       task.roles ? JSON.stringify(task.roles) : null,
       task.plan ? JSON.stringify(task.plan) : null,
-      task.gitDiff || null,
+      task.gitDiff ?? null,
       task.testResults ? JSON.stringify(task.testResults) : null,
       task.review ? JSON.stringify(task.review) : null,
       task.error ? JSON.stringify(task.error) : null,
-      task.logPath || null,
+      task.logPath ?? null,
       task.contract ? JSON.stringify(task.contract) : null,
       task.scope ? JSON.stringify(task.scope) : null,
       task.revisionCount ?? 0,
@@ -418,7 +578,10 @@ function upsertTask(task, db = null) {
       task.artifactManifest ? JSON.stringify(task.artifactManifest) : null,
       task.validationSummary ? JSON.stringify(task.validationSummary) : null,
       task.userIntent ? JSON.stringify(task.userIntent) : null,
-      task.projectRoots ? JSON.stringify(task.projectRoots) : null
+      task.projectRoots ? JSON.stringify(task.projectRoots) : null,
+      task.humanDisposition ?? null,
+      task.parentTaskId ?? null,
+      task.continuationId ?? null
     );
   } else {
     const update = activeDb.prepare(`
@@ -444,7 +607,10 @@ function upsertTask(task, db = null) {
         artifact_manifest_json = COALESCE(?, artifact_manifest_json),
         validation_summary_json = COALESCE(?, validation_summary_json),
         user_intent_json = COALESCE(?, user_intent_json),
-        project_roots_json = COALESCE(?, project_roots_json)
+        project_roots_json = COALESCE(?, project_roots_json),
+        human_disposition = COALESCE(?, human_disposition),
+        parent_task_id = COALESCE(?, parent_task_id),
+        continuation_id = COALESCE(?, continuation_id)
       WHERE id = ?
     `);
     update.run(
@@ -470,6 +636,9 @@ function upsertTask(task, db = null) {
       task.validationSummary ? JSON.stringify(task.validationSummary) : null,
       task.userIntent ? JSON.stringify(task.userIntent) : null,
       task.projectRoots ? JSON.stringify(task.projectRoots) : null,
+      task.humanDisposition !== undefined ? task.humanDisposition : null,
+      task.parentTaskId !== undefined ? task.parentTaskId : null,
+      task.continuationId !== undefined ? task.continuationId : null,
       task.id
     );
   }
@@ -512,7 +681,10 @@ function getTask(id, db = null) {
     artifactManifest: row.artifact_manifest_json ? JSON.parse(row.artifact_manifest_json) : null,
     validationSummary: row.validation_summary_json ? JSON.parse(row.validation_summary_json) : null,
     userIntent: row.user_intent_json ? JSON.parse(row.user_intent_json) : null,
-    projectRoots: row.project_roots_json ? JSON.parse(row.project_roots_json) : null
+    projectRoots: row.project_roots_json ? JSON.parse(row.project_roots_json) : null,
+    humanDisposition: row.human_disposition || null,
+    parentTaskId: row.parent_task_id || null,
+    continuationId: row.continuation_id || null
   };
 }
 
@@ -1450,6 +1622,456 @@ function hasActiveTasksInPath(rootCanonicalPath, db = null) {
   return false;
 }
 
+// --- Phase 10.10: Conversations, Human Decisions, Continuations, Checkpoints ---
+
+function getOrCreateConversation(taskId, workspaceRoot = '', projectRoot = '', db = null) {
+  const activeDb = db || getDb();
+  let conv = activeDb.prepare('SELECT * FROM conversations WHERE task_id = ?').get(taskId);
+  const now = new Date().toISOString();
+  if (!conv) {
+    const convId = `CONV-${taskId}`;
+    activeDb.prepare(`
+      INSERT INTO conversations (id, task_id, workspace_root, project_root, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(convId, taskId, workspaceRoot, projectRoot, now, now);
+    conv = activeDb.prepare('SELECT * FROM conversations WHERE id = ?').get(convId);
+  }
+  return {
+    id: conv.id,
+    taskId: conv.task_id,
+    workspaceRoot: conv.workspace_root,
+    projectRoot: conv.project_root,
+    createdAt: conv.created_at,
+    updatedAt: conv.updated_at
+  };
+}
+
+function getConversation(taskId, db = null) {
+  const activeDb = db || getDb();
+  const conv = activeDb.prepare('SELECT * FROM conversations WHERE task_id = ?').get(taskId);
+  if (!conv) return null;
+  return {
+    id: conv.id,
+    taskId: conv.task_id,
+    workspaceRoot: conv.workspace_root,
+    projectRoot: conv.project_root,
+    createdAt: conv.created_at,
+    updatedAt: conv.updated_at
+  };
+}
+
+function addConversationMessage(params, db = null) {
+  const activeDb = db || getDb();
+  const {
+    taskId,
+    senderType = 'USER',
+    senderRole = 'user',
+    messageType = 'QUESTION',
+    content,
+    metadata = null,
+    relatedExecutionId = null,
+    idempotencyKey = null
+  } = params;
+
+  if (!taskId || content === undefined || content === null) {
+    throw new Error('taskId and content are required to add conversation message.');
+  }
+
+  // Idempotency check: if key provided and already exists, return existing
+  if (idempotencyKey) {
+    const existing = activeDb.prepare('SELECT * FROM conversation_messages WHERE idempotency_key = ?').get(idempotencyKey);
+    if (existing) {
+      return {
+        id: existing.id,
+        conversationId: existing.conversation_id,
+        taskId: existing.task_id,
+        senderType: existing.sender_type,
+        senderRole: existing.sender_role,
+        messageType: existing.message_type,
+        content: existing.content,
+        metadata: existing.metadata_json ? JSON.parse(existing.metadata_json) : null,
+        relatedExecutionId: existing.related_execution_id,
+        sequenceNumber: existing.sequence_number,
+        idempotencyKey: existing.idempotency_key,
+        createdAt: existing.created_at
+      };
+    }
+  }
+
+  // Ensure conversation container exists
+  const task = getTask(taskId, activeDb);
+  const workspaceRoot = task ? task.workspace : '';
+  const projectRoot = task && task.projectRoots ? task.projectRoots.projectRoot : workspaceRoot;
+  const conv = getOrCreateConversation(taskId, workspaceRoot, projectRoot, activeDb);
+
+  // Compute strictly monotonic sequence number
+  const seqRow = activeDb.prepare('SELECT COALESCE(MAX(sequence_number), 0) + 1 AS next_seq FROM conversation_messages WHERE conversation_id = ?').get(conv.id);
+  const sequenceNumber = seqRow ? seqRow.next_seq : 1;
+
+  const now = new Date().toISOString();
+  const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const sanitizedContent = typeof content === 'string' ? content : JSON.stringify(content);
+
+  activeDb.prepare(`
+    INSERT INTO conversation_messages (
+      id, conversation_id, task_id, sender_type, sender_role, message_type,
+      content, metadata_json, related_execution_id, sequence_number, idempotency_key, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    msgId,
+    conv.id,
+    taskId,
+    senderType,
+    senderRole,
+    messageType,
+    sanitizedContent,
+    metadata ? JSON.stringify(metadata) : null,
+    relatedExecutionId,
+    sequenceNumber,
+    idempotencyKey || null,
+    now
+  );
+
+  activeDb.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, conv.id);
+
+  return {
+    id: msgId,
+    conversationId: conv.id,
+    taskId,
+    senderType,
+    senderRole,
+    messageType,
+    content: sanitizedContent,
+    metadata,
+    relatedExecutionId,
+    sequenceNumber,
+    idempotencyKey,
+    createdAt: now
+  };
+}
+
+function getConversationMessages(taskId, options = {}, db = null) {
+  const activeDb = db || getDb();
+  const { afterSequence = 0, limit = 100, offset = 0 } = options;
+  const rows = activeDb.prepare(`
+    SELECT * FROM conversation_messages
+    WHERE task_id = ? AND sequence_number > ?
+    ORDER BY sequence_number ASC
+    LIMIT ? OFFSET ?
+  `).all(taskId, afterSequence, limit, offset);
+
+  return rows.map(r => ({
+    id: r.id,
+    conversationId: r.conversation_id,
+    taskId: r.task_id,
+    senderType: r.sender_type,
+    senderRole: r.sender_role,
+    messageType: r.message_type,
+    content: r.content,
+    metadata: r.metadata_json ? JSON.parse(r.metadata_json) : null,
+    relatedExecutionId: r.related_execution_id,
+    sequenceNumber: r.sequence_number,
+    idempotencyKey: r.idempotency_key,
+    createdAt: r.created_at
+  }));
+}
+
+function recordHumanDecision(params, db = null) {
+  const activeDb = db || getDb();
+  const {
+    taskId,
+    decision,
+    humanDisposition,
+    message,
+    exceptions = [],
+    actor = 'human-reviewer',
+    originalVerdict = 'UNKNOWN',
+    idempotencyKey = null
+  } = params;
+
+  if (!taskId || !decision || !humanDisposition) {
+    throw new Error('taskId, decision, and humanDisposition are required.');
+  }
+
+  // Idempotency check
+  if (idempotencyKey) {
+    const existing = activeDb.prepare('SELECT * FROM human_decisions WHERE idempotency_key = ?').get(idempotencyKey);
+    if (existing) {
+      return {
+        id: existing.id,
+        taskId: existing.task_id,
+        decision: existing.decision,
+        humanDisposition: existing.human_disposition,
+        message: existing.message,
+        exceptions: existing.exceptions_json ? JSON.parse(existing.exceptions_json) : [],
+        actor: existing.actor,
+        originalVerdict: existing.original_verdict,
+        idempotencyKey: existing.idempotency_key,
+        createdAt: existing.created_at
+      };
+    }
+  }
+
+  const decId = `DEC-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const now = new Date().toISOString();
+
+  activeDb.prepare(`
+    INSERT INTO human_decisions (
+      id, task_id, decision, human_disposition, message, exceptions_json,
+      actor, original_verdict, idempotency_key, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    decId,
+    taskId,
+    decision,
+    humanDisposition,
+    message || '',
+    JSON.stringify(exceptions || []),
+    actor,
+    originalVerdict,
+    idempotencyKey || null,
+    now
+  );
+
+  // Update tasks table with the new human disposition
+  activeDb.prepare('UPDATE tasks SET human_disposition = ?, updated_at = ? WHERE id = ?').run(
+    humanDisposition,
+    now,
+    taskId
+  );
+
+  return {
+    id: decId,
+    taskId,
+    decision,
+    humanDisposition,
+    message: message || '',
+    exceptions,
+    actor,
+    originalVerdict,
+    idempotencyKey,
+    createdAt: now
+  };
+}
+
+function getHumanDecisions(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM human_decisions WHERE task_id = ? ORDER BY created_at ASC').all(taskId);
+  return rows.map(r => ({
+    id: r.id,
+    taskId: r.task_id,
+    decision: r.decision,
+    humanDisposition: r.human_disposition,
+    message: r.message,
+    exceptions: r.exceptions_json ? JSON.parse(r.exceptions_json) : [],
+    actor: r.actor,
+    originalVerdict: r.original_verdict,
+    idempotencyKey: r.idempotency_key,
+    createdAt: r.created_at
+  }));
+}
+
+function createTaskContinuation(params, db = null) {
+  const activeDb = db || getDb();
+  const {
+    id = null,
+    parentTaskId,
+    childTaskId = null,
+    conversationId = null,
+    continuationType = 'REVISION',
+    status = 'PENDING_CONFIRMATION',
+    confirmationToken = null,
+    confirmationExpiresAt = null,
+    revisionBudget = 2,
+    scopedPlan
+  } = params;
+
+  const contId = id || `CONT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const now = new Date().toISOString();
+  const convId = conversationId || (getConversation(parentTaskId, activeDb)?.id) || `CONV-${parentTaskId}`;
+
+  activeDb.prepare(`
+    INSERT INTO task_continuations (
+      id, parent_task_id, child_task_id, conversation_id, continuation_type,
+      status, confirmation_token, confirmation_expires_at, revision_budget,
+      scoped_plan_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    contId,
+    parentTaskId,
+    childTaskId,
+    convId,
+    continuationType,
+    status,
+    confirmationToken,
+    confirmationExpiresAt,
+    revisionBudget,
+    JSON.stringify(scopedPlan || {}),
+    now,
+    now
+  );
+
+  return getTaskContinuation(contId, activeDb);
+}
+
+function getTaskContinuation(id, db = null) {
+  const activeDb = db || getDb();
+  const r = activeDb.prepare('SELECT * FROM task_continuations WHERE id = ?').get(id);
+  if (!r) return null;
+  return {
+    id: r.id,
+    parentTaskId: r.parent_task_id,
+    childTaskId: r.child_task_id,
+    conversationId: r.conversation_id,
+    continuationType: r.continuation_type,
+    status: r.status,
+    confirmationToken: r.confirmation_token,
+    confirmationExpiresAt: r.confirmation_expires_at,
+    revisionBudget: r.revision_budget,
+    scopedPlan: r.scoped_plan_json ? JSON.parse(r.scoped_plan_json) : null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+
+function getTaskContinuationByToken(token, db = null) {
+  const activeDb = db || getDb();
+  const r = activeDb.prepare('SELECT * FROM task_continuations WHERE confirmation_token = ?').get(token);
+  if (!r) return null;
+  return {
+    id: r.id,
+    parentTaskId: r.parent_task_id,
+    childTaskId: r.child_task_id,
+    conversationId: r.conversation_id,
+    continuationType: r.continuation_type,
+    status: r.status,
+    confirmationToken: r.confirmation_token,
+    confirmationExpiresAt: r.confirmation_expires_at,
+    revisionBudget: r.revision_budget,
+    scopedPlan: r.scoped_plan_json ? JSON.parse(r.scoped_plan_json) : null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+
+function updateTaskContinuation(id, updates = {}, db = null) {
+  const activeDb = db || getDb();
+  const existing = getTaskContinuation(id, activeDb);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const newStatus = updates.status !== undefined ? updates.status : existing.status;
+  const newChildId = updates.childTaskId !== undefined ? updates.childTaskId : existing.childTaskId;
+  const newBudget = updates.revisionBudget !== undefined ? updates.revisionBudget : existing.revisionBudget;
+  const newPlan = updates.scopedPlan !== undefined ? JSON.stringify(updates.scopedPlan) : JSON.stringify(existing.scopedPlan);
+
+  activeDb.prepare(`
+    UPDATE task_continuations
+    SET status = ?, child_task_id = ?, revision_budget = ?, scoped_plan_json = ?, updated_at = ?
+    WHERE id = ?
+  `).run(newStatus, newChildId, newBudget, newPlan, now, id);
+
+  return getTaskContinuation(id, activeDb);
+}
+
+function listTaskContinuations(parentTaskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM task_continuations WHERE parent_task_id = ? ORDER BY created_at ASC').all(parentTaskId);
+  return rows.map(r => ({
+    id: r.id,
+    parentTaskId: r.parent_task_id,
+    childTaskId: r.child_task_id,
+    conversationId: r.conversation_id,
+    continuationType: r.continuation_type,
+    status: r.status,
+    confirmationToken: r.confirmation_token,
+    confirmationExpiresAt: r.confirmation_expires_at,
+    revisionBudget: r.revision_budget,
+    scopedPlan: r.scoped_plan_json ? JSON.parse(r.scoped_plan_json) : null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  }));
+}
+
+function createTaskCheckpoint(params, db = null) {
+  const activeDb = db || getDb();
+  const {
+    id = null,
+    taskId,
+    executionId = null,
+    projectRoot,
+    contractHash = null,
+    workspaceSnapshot,
+    evidenceReference = null
+  } = params;
+
+  const chkId = id || `CHK-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const now = new Date().toISOString();
+
+  activeDb.prepare(`
+    INSERT INTO task_checkpoints (
+      id, task_id, execution_id, project_root, contract_hash,
+      workspace_snapshot_json, evidence_reference, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    chkId,
+    taskId,
+    executionId,
+    projectRoot,
+    contractHash,
+    JSON.stringify(workspaceSnapshot || {}),
+    evidenceReference,
+    now
+  );
+
+  return {
+    id: chkId,
+    taskId,
+    executionId,
+    projectRoot,
+    contractHash,
+    workspaceSnapshot,
+    evidenceReference,
+    createdAt: now
+  };
+}
+
+function getTaskCheckpoint(taskId, executionId = null, db = null) {
+  const activeDb = db || getDb();
+  let r = null;
+  if (executionId) {
+    r = activeDb.prepare('SELECT * FROM task_checkpoints WHERE task_id = ? AND execution_id = ? ORDER BY created_at DESC LIMIT 1').get(taskId, executionId);
+  } else {
+    r = activeDb.prepare('SELECT * FROM task_checkpoints WHERE task_id = ? ORDER BY created_at DESC LIMIT 1').get(taskId);
+  }
+  if (!r) return null;
+  return {
+    id: r.id,
+    taskId: r.task_id,
+    executionId: r.execution_id,
+    projectRoot: r.project_root,
+    contractHash: r.contract_hash,
+    workspaceSnapshot: r.workspace_snapshot_json ? JSON.parse(r.workspace_snapshot_json) : null,
+    evidenceReference: r.evidence_reference,
+    createdAt: r.created_at
+  };
+}
+
+function listTaskCheckpoints(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM task_checkpoints WHERE task_id = ? ORDER BY created_at ASC').all(taskId);
+  return rows.map(r => ({
+    id: r.id,
+    taskId: r.task_id,
+    executionId: r.execution_id,
+    projectRoot: r.project_root,
+    contractHash: r.contract_hash,
+    workspaceSnapshot: r.workspace_snapshot_json ? JSON.parse(r.workspace_snapshot_json) : null,
+    evidenceReference: r.evidence_reference,
+    createdAt: r.created_at
+  }));
+}
+
 module.exports = {
   getDb,
   recoverInterruptedTasks,
@@ -1494,5 +2116,20 @@ module.exports = {
   updateAuthorizedRoot,
   deleteAuthorizedRoot,
   setDefaultAuthorizedRoot,
-  hasActiveTasksInPath
+  hasActiveTasksInPath,
+  // Phase 10.10: Conversations, Human Decisions, Continuations, Checkpoints
+  getOrCreateConversation,
+  getConversation,
+  addConversationMessage,
+  getConversationMessages,
+  recordHumanDecision,
+  getHumanDecisions,
+  createTaskContinuation,
+  getTaskContinuation,
+  getTaskContinuationByToken,
+  updateTaskContinuation,
+  listTaskContinuations,
+  createTaskCheckpoint,
+  getTaskCheckpoint,
+  listTaskCheckpoints
 };

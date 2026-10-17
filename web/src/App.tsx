@@ -140,6 +140,32 @@ export function App() {
   };
 
   useEffect(() => {
+    const parseHash = () => {
+      const hash = window.location.hash;
+      if (hash.startsWith('#/tasks/')) {
+        const taskId = hash.replace('#/tasks/', '');
+        if (taskId) {
+          setSelectedTaskId(taskId);
+          setCurrentView('task-detail');
+        }
+      } else if (hash === '#/new-task') {
+        setCurrentView('new-task');
+      } else if (hash === '#/history') {
+        setCurrentView('history');
+      } else if (hash === '#/settings') {
+        setCurrentView('settings');
+      } else if (hash === '#/agents') {
+        setCurrentView('agents');
+      } else if (hash === '#/dashboard' || hash === '' || hash === '#/') {
+        setCurrentView('dashboard');
+      }
+    };
+    parseHash();
+    window.addEventListener('hashchange', parseHash);
+    return () => window.removeEventListener('hashchange', parseHash);
+  }, []);
+
+  useEffect(() => {
     loadData();
     // Poll background task status every 6 seconds when not in live detail view
     const interval = setInterval(() => {

@@ -158,7 +158,7 @@ async function runTests() {
         assert.strictEqual(res.statusCode, 200);
         const data = JSON.parse(res.payload);
         assert.strictEqual(data.valid, false);
-        assert.match(data.error, /resolves outside authorized sandbox root/);
+        assert.match(data.error, /resolves outside (authorized sandbox root|all authorized workspace roots)/);
       }
     },
     {
