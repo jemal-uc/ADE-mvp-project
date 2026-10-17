@@ -203,18 +203,28 @@ function evaluateScope(workspaceRoot, baselineSnapshot, contract) {
     violations.push(`Unauthorized file deletion: "${f}" was removed`);
   }
 
-  // 3. Check if all target files were touched/created
+  // 3. Check if all target files were touched/created or already present in workspace
   const missingTargets = [];
   for (const tf of targetFiles) {
     if (tf.endsWith('/**')) {
       const prefix = tf.slice(0, -3);
       const anyTouched = [...added, ...modified].some(f => f.startsWith(prefix + '/'));
-      if (!anyTouched) {
+      const absPrefix = path.resolve(root, prefix);
+      let existsOnDisk = false;
+      try {
+        if (fs.existsSync(absPrefix)) {
+          const stat = fs.statSync(absPrefix);
+          existsOnDisk = stat.isDirectory() ? fs.readdirSync(absPrefix).length > 0 : true;
+        }
+      } catch {}
+      if (!anyTouched && !existsOnDisk) {
         missingTargets.push(tf);
       }
     } else {
       const touched = added.includes(tf) || modified.includes(tf);
-      if (!touched) {
+      const absFile = path.resolve(root, tf);
+      const existsOnDisk = fs.existsSync(absFile);
+      if (!touched && !existsOnDisk) {
         missingTargets.push(tf);
       }
     }

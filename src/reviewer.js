@@ -6,6 +6,7 @@
 const { CODEX_EXE, DEFAULT_REVIEW_TIMEOUT_MS } = require('./config');
 const { runProcess, extractJSON } = require('./process');
 const { buildReviewerPrompt } = require('./context-builder');
+const { checkCodexPreflight, CodexPreflightError } = require('./codex-preflight');
 
 /**
  * Invokes OpenAI Codex to review the implementation against contract and acceptance criteria.
@@ -21,6 +22,13 @@ const { buildReviewerPrompt } = require('./context-builder');
  */
 async function reviewTask(taskPlan, gitDiff, workspacePath, options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_REVIEW_TIMEOUT_MS;
+
+  // Run Codex preflight check (validates ADE authorization, Git trust, and cli options)
+  const preflight = checkCodexPreflight(workspacePath, options);
+  if (!preflight.ok) {
+    throw new CodexPreflightError(preflight.status, preflight.error, preflight);
+  }
+
   const contract = options.contract || null;
   const scope = options.scopeEvaluation || null;
 
@@ -41,6 +49,9 @@ async function reviewTask(taskPlan, gitDiff, workspacePath, options = {}) {
 
   // Pass prompt via stdin ('-') rather than CLI arguments to eliminate ENAMETOOLONG on Windows
   const args = ['exec', '--sandbox', 'workspace-write'];
+  if (preflight.cliOptions && preflight.cliOptions.length > 0) {
+    args.push(...preflight.cliOptions);
+  }
   if (options.model && !options.model.includes(' / ')) {
     args.push('-m', options.model);
   }

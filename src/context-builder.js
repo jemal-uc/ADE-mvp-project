@@ -190,6 +190,9 @@ ${str}\n`;
 function buildAnalystPrompt(taskPrompt, workspacePath, options = {}) {
   const userIntent = options.userIntent;
   const deliverableType = userIntent?.deliverableType || 'APPLICATION';
+  const relativeProjectDir = (options.relativeProjectDir !== undefined)
+    ? options.relativeProjectDir
+    : (userIntent?.targetDirectory || null);
 
   let deliverableGuidance = '';
   if (deliverableType === 'APPLICATION') {
@@ -201,20 +204,36 @@ STRICTLY FORBIDDEN: Planning ONLY documentation, plans, or contract files (such 
 Any plan targeting only non-executable documentation or contract documents will be REJECTED by the intent validator.`;
   }
 
+  let projectDirGuidance = '';
+  if (relativeProjectDir) {
+    projectDirGuidance = `
+PROJECT ROOT CONFINEMENT MANDATE:
+All planned source code files and directories MUST be placed within the designated project directory: "${relativeProjectDir}/".
+Example: "${relativeProjectDir}/backend/main.py", "${relativeProjectDir}/frontend/src/App.tsx".
+You MUST set "allowedDirectories": ["${relativeProjectDir}"].
+All file paths in "targetFile" and "targetFiles" MUST be prefixed with "${relativeProjectDir}/".
+Do NOT place implementation files in the root workspace directory unless they are root-level project descriptors.`;
+  }
+
+  const sampleTarget1 = relativeProjectDir ? `${relativeProjectDir}/main.py` : 'primary/entrypoint/file.py';
+  const sampleTarget2 = relativeProjectDir ? `${relativeProjectDir}/frontend/App.tsx` : 'supporting/component/file.tsx';
+  const sampleDir = relativeProjectDir ? `"${relativeProjectDir}"` : '"project-directory-if-applicable"';
+
   return `You are a Senior System Analyst and Software Architect.
 Analyze the repository in the current working directory to plan the following task:
 "${taskPrompt}"
 ${deliverableGuidance}
+${projectDirGuidance}
 
 Produce a structured JSON implementation task adhering strictly to this schema:
 {
   "taskId": "TASK-${Date.now()}",
-  "targetFile": "primary/entrypoint/file.py",
+  "targetFile": "${sampleTarget1}",
   "targetFiles": [
-    "primary/entrypoint/file.py",
-    "supporting/component/file.tsx"
+    "${sampleTarget1}",
+    "${sampleTarget2}"
   ],
-  "allowedDirectories": ["project-directory-if-applicable"],
+  "allowedDirectories": [${sampleDir}],
   "taskDescription": "Clear description of the feature or fix",
   "acceptanceCriteria": [
     "Specific verifiable criterion 1",
@@ -224,7 +243,7 @@ Produce a structured JSON implementation task adhering strictly to this schema:
 }
 
 CRITICAL RULES:
-1. Target file(s) MUST be local file paths inside the designated project root or current workspace.
+1. Target file(s) MUST be local file paths inside the designated project root or current workspace${relativeProjectDir ? ` (prefixed with "${relativeProjectDir}/")` : ''}.
 2. Provide explicit, unambiguous acceptance criteria that can be evaluated against a git diff.
 3. Return ONLY the raw JSON object. Do not include markdown codeblocks or surrounding conversational text.
 4. Do NOT instruct the worker to run terminal commands, shell commands, or test runners. Focus instructions strictly on the file edits to make in the target file(s). Testing is executed separately by the orchestrator.

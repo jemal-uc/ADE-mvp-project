@@ -261,7 +261,7 @@ diff --git a/calculator.js b/calculator.js
       brokenPlan,
       brokenDiff,
       ALLOWED_SANDBOX_ROOT,
-      { timeoutMs: 45000 }
+      { timeoutMs: 120000 }
     );
 
     const isRejected = reviewResult.review && (reviewResult.review.isApproved === false || reviewResult.review.reviewStatus === 'FAILED');

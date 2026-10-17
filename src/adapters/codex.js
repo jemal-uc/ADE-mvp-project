@@ -6,6 +6,7 @@
 const fs = require('fs');
 const { BaseAgentAdapter, UnsupportedRoleError } = require('./base');
 const { CODEX_EXE } = require('../config');
+const { checkCodexPreflight } = require('../codex-preflight');
 const { planTask } = require('../planner');
 const { reviewTask } = require('../reviewer');
 const { verifyTaskImplementation } = require('../verification');
@@ -24,12 +25,27 @@ class CodexAdapter extends BaseAgentAdapter {
     });
   }
 
-  async checkReadiness() {
+  async checkReadiness(workspacePath = null) {
     if (!fs.existsSync(this.executable)) {
       return {
         ready: false,
         version: null,
         reason: `Codex executable not found at path: ${this.executable}`
+      };
+    }
+
+    if (workspacePath) {
+      const preflight = checkCodexPreflight(workspacePath);
+      return {
+        ready: preflight.ok,
+        status: preflight.status,
+        isGit: preflight.isGit,
+        isGitRepo: preflight.isGitRepo,
+        cliOptions: preflight.cliOptions || [],
+        version: '0.162.0-alpha.17.2',
+        authReady: true,
+        preflight,
+        reason: preflight.ok ? preflight.details : preflight.error
       };
     }
 
@@ -39,6 +55,10 @@ class CodexAdapter extends BaseAgentAdapter {
       authReady: true,
       reason: 'Codex CLI binary verified and authenticated.'
     };
+  }
+
+  checkPreflight(workspacePath, options = {}) {
+    return checkCodexPreflight(workspacePath, options);
   }
 
   async executePlan(taskPrompt, workspacePath, options = {}) {
@@ -63,5 +83,6 @@ class CodexAdapter extends BaseAgentAdapter {
 }
 
 module.exports = {
-  CodexAdapter
+  CodexAdapter,
+  CodexAgentAdapter: CodexAdapter
 };

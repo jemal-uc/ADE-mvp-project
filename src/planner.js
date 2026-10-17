@@ -7,6 +7,7 @@ const { CODEX_EXE, DEFAULT_PLANNING_TIMEOUT_MS } = require('./config');
 const { runProcess, extractJSON } = require('./process');
 const { validateTargetPath, SecurityError } = require('./security');
 const { buildAnalystPrompt } = require('./context-builder');
+const { checkCodexPreflight, CodexPreflightError } = require('./codex-preflight');
 
 /**
  * Validates the schema of a parsed task contract.
@@ -43,10 +44,19 @@ function validateTaskContract(plan) {
 async function planTask(taskPrompt, workspacePath, options = {}) {
   const timeoutMs = options.timeoutMs || DEFAULT_PLANNING_TIMEOUT_MS;
 
+  // Run Codex preflight check (validates ADE authorization, Git trust, and cli options)
+  const preflight = checkCodexPreflight(workspacePath, options);
+  if (!preflight.ok) {
+    throw new CodexPreflightError(preflight.status, preflight.error, preflight);
+  }
+
   const systemPrompt = buildAnalystPrompt(taskPrompt, workspacePath, options);
 
   // Pass prompt via stdin ('-') rather than CLI arguments to eliminate ENAMETOOLONG on Windows
   const args = ['exec', '--sandbox', 'workspace-write'];
+  if (preflight.cliOptions && preflight.cliOptions.length > 0) {
+    args.push(...preflight.cliOptions);
+  }
   if (options.model && !options.model.includes(' / ')) {
     args.push('-m', options.model);
   }

@@ -235,6 +235,11 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
             </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
               Workspace: <code>{task?.workspace}</code>
+              {(task?.projectRoots?.projectRoot || task?.contract?.projectRoot) && (
+                <span style={{ marginLeft: '1rem' }}>
+                  Project Root: <code style={{ color: 'var(--accent-cyan)' }}>{task?.projectRoots?.projectRoot || task?.contract?.projectRoot}</code>
+                </span>
+              )}
               {task?.durationMs && (
                 <span style={{ marginLeft: '1rem' }}>
                   Duration: <strong>{(task.durationMs / 1000).toFixed(1)}s</strong>
@@ -508,9 +513,19 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           <div className="card-title">Analyst Task Plan (Codex)</div>
           {task?.plan ? (
             <div>
-              <div style={{ marginBottom: '1rem' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Target Implementation File:</span>{' '}
-                <code style={{ fontSize: '0.95rem', color: 'var(--accent-cyan)' }}>{task.plan.targetFile}</code>
+              <div style={{ marginBottom: '1rem', display: 'flex', gap: '2rem', flexWrap: 'wrap' }}>
+                {(task?.projectRoots?.projectRoot || task?.contract?.projectRoot) && (
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>Project Root:</span>{' '}
+                    <code style={{ fontSize: '0.95rem', color: 'var(--accent-cyan)' }}>
+                      {task.projectRoots?.projectRoot || task.contract?.projectRoot}
+                    </code>
+                  </div>
+                )}
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Target Implementation File:</span>{' '}
+                  <code style={{ fontSize: '0.95rem', color: 'var(--accent-cyan)' }}>{task.plan.targetFile}</code>
+                </div>
               </div>
               <div style={{ marginBottom: '1.25rem' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Summary:</span>

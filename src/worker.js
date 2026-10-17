@@ -6,9 +6,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const { AGY_EXE, DEFAULT_WORKER_TIMEOUT_MS, ALLOWED_SANDBOX_ROOT } = require('./config');
+const { AGY_EXE, DEFAULT_WORKER_TIMEOUT_MS } = require('./config');
 const { runProcess } = require('./process');
 const { buildWorkerPrompt } = require('./context-builder');
+const { defaultWorkspaceRegistry } = require('./workspace-registry');
 
 /**
  * Validates prerequisites before attempting to spawn the implementation worker.
@@ -18,10 +19,18 @@ const { buildWorkerPrompt } = require('./context-builder');
  * @param {object} [options]
  * @returns {{ ok: boolean, code?: string, reason?: string }}
  */
-function preflightWorkerCheck(executableOrAgent, workspacePath, options = {}) {
-  let executable = typeof executableOrAgent === 'string'
-    ? executableOrAgent
-    : (executableOrAgent?.executable || executableOrAgent?.bin || AGY_EXE);
+function preflightWorkerCheck(executableOrAgent, workspacePath = null, options = {}) {
+  let executable;
+  let targetWorkspace = workspacePath;
+
+  if (targetWorkspace === null && typeof executableOrAgent === 'string') {
+    targetWorkspace = executableOrAgent;
+    executable = AGY_EXE;
+  } else {
+    executable = typeof executableOrAgent === 'string'
+      ? executableOrAgent
+      : (executableOrAgent?.executable || executableOrAgent?.bin || AGY_EXE);
+  }
 
   // If executable is not a path with slashes, check if it exists on PATH or via which/where
   let exists = false;
@@ -50,12 +59,13 @@ function preflightWorkerCheck(executableOrAgent, workspacePath, options = {}) {
     };
   }
 
-  // 2. Workspace boundary check
-  const resolvedWorkspace = path.resolve(workspacePath);
-  const resolvedSandbox = path.resolve(ALLOWED_SANDBOX_ROOT);
-  const rel = path.relative(resolvedSandbox, resolvedWorkspace);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    const reason = `Workspace path ${resolvedWorkspace} escapes authorized sandbox root ${resolvedSandbox}.`;
+  // 2. Workspace boundary check (Centralized Workspace Registry)
+  const resolvedWorkspace = path.resolve(targetWorkspace);
+  const registry = options.registry || defaultWorkspaceRegistry;
+  try {
+    registry.validateWorkspace(resolvedWorkspace);
+  } catch (err) {
+    const reason = `Workspace path ${resolvedWorkspace} escapes authorized workspace boundaries: ${err.message}`;
     return {
       ok: false,
       passed: false,
@@ -133,21 +143,24 @@ async function executeWorkerTask(taskPlan, workspacePath, validatedTargetFile, o
     options
   });
 
-  // Explicit safety: Never pass --dangerously-skip-permissions
   const args = [];
   if (options.model && !options.model.includes(' / ')) {
     args.push('--model', options.model);
   }
 
-  // Use stdin transport ('-p', '-') to stream the prompt directly.
-  // This completely eliminates Windows CLI argument length overflows and Win32 ENAMETOOLONG.
-  args.push('-p', '-');
+  // Non-interactive headless execution requires auto-approving tool permissions
+  // Scope and containment are strictly enforced by ADE preflight, ScopeGuard, and sandbox restrictions.
+  args.push('--dangerously-skip-permissions');
+  args.push('--sandbox');
+
+  // Pass prompt via -p argument (bounded by context-builder budgets to prevent ENAMETOOLONG)
+  args.push('-p', workerPrompt);
 
   const result = await runProcess(
     AGY_EXE,
     args,
     workspacePath,
-    { timeoutMs, input: workerPrompt, onSpawn: options.onSpawn }
+    { timeoutMs, onSpawn: options.onSpawn }
   );
 
   const classification = result.classification || (

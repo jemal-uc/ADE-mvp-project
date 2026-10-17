@@ -6,15 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ALLOWED_SANDBOX_ROOT } = require('./config');
-const { defaultWorkspaceRegistry, WorkspaceRegistry, isPathContained } = require('./workspace-registry');
-
-class SecurityError extends Error {
-  constructor(message, code = 'SECURITY_VIOLATION') {
-    super(message);
-    this.name = 'SecurityError';
-    this.code = code;
-  }
-}
+const { defaultWorkspaceRegistry, WorkspaceRegistry, isPathContained, SecurityError } = require('./workspace-registry');
 
 /**
  * Validates that a workspace path is strictly contained within at least one authorized workspace root.

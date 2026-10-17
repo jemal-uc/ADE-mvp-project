@@ -7,7 +7,7 @@
 const { spawn, execSync } = require('child_process');
 const { redactSecrets } = require('./security');
 
-const MAX_WINDOWS_CLI_BUDGET = 8192; // Safe ceiling well below Win32 32767 limit
+const MAX_WINDOWS_CLI_BUDGET = 30000; // Safe ceiling below Win32 32767 limit
 
 /**
  * Spawns an executable with argument arrays and strict security controls.
@@ -146,6 +146,16 @@ function runProcess(exe, args, cwd, options = {}) {
         combined.includes('forbidden')
       ) {
         return 'PERMISSION_DENIED';
+      }
+      if (
+        combined.includes('command not found') ||
+        combined.includes('is not recognized as an internal or external command') ||
+        combined.includes('enoent')
+      ) {
+        return 'NOT_FOUND';
+      }
+      if (code !== 0) {
+        return 'EXECUTION_FAILED';
       }
       return 'STANDARD';
     }

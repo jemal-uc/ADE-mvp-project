@@ -321,6 +321,86 @@ class EvidenceManifest {
   }
 
   /**
+   * Reconciles the evidence manifest against the Analyst Verification Gate outcome.
+   * Ensures that Analyst MISMATCH, INSUFFICIENT_EVIDENCE, or unsatisfied criteria
+   * override static validator results and prevent premature technical approval.
+   *
+   * @param {object} analystVerification - Verification result from Analyst Gate
+   */
+  reconcileWithAnalystVerification(analystVerification) {
+    if (!analystVerification) return;
+    this.analystVerification = analystVerification;
+
+    const isMismatch = analystVerification.verdict === 'MISMATCH' || analystVerification.aligned === false;
+    const isInsufficient = analystVerification.verdict === 'INSUFFICIENT_EVIDENCE';
+
+    // 1. Reconcile criteria evaluations
+    const evalList = Array.isArray(analystVerification.criteriaEvaluations)
+      ? analystVerification.criteriaEvaluations
+      : [];
+
+    if (evalList.length > 0) {
+      evalList.forEach((ev, idx) => {
+        const targetReq = this.requirements[idx] ||
+          this.requirements.find(r => r.description && ev.criterion && (
+            r.description.toLowerCase().includes(ev.criterion.toLowerCase().slice(0, 30)) ||
+            ev.criterion.toLowerCase().includes(r.description.toLowerCase().slice(0, 30))
+          ));
+
+        if (targetReq) {
+          if (!ev.satisfied) {
+            targetReq.coverageStatus = COVERAGE_STATUSES.BLOCKED;
+            targetReq.observedResult = ev.evidence || 'Criterion marked unsatisfied by Analyst Verification Gate.';
+            targetReq.confidenceLimitations = analystVerification.decisionExplanation?.summary || 'Defect identified during Analyst verification.';
+            targetReq.responsibleValidator = 'AnalystVerificationGate';
+          } else if (targetReq.coverageStatus !== COVERAGE_STATUSES.VERIFIED) {
+            targetReq.coverageStatus = COVERAGE_STATUSES.VERIFIED;
+            targetReq.observedResult = ev.evidence || targetReq.observedResult;
+            targetReq.responsibleValidator = 'AnalystVerificationGate';
+          }
+        }
+      });
+    }
+
+    // 2. Add an explicit validation record for the Analyst Gate
+    if (isMismatch) {
+      this.addValidationRecord({
+        validationId: `VAL-ANALYST-${Date.now()}`,
+        status: VALIDATION_STATUSES.FAILED_ASSERTION,
+        category: FAILURE_CATEGORIES.IMPLEMENTATION_DEFECT,
+        classification: VALIDATION_STATUSES.FAILED_ASSERTION,
+        command: 'analyst_verification_gate',
+        toolchain: 'analyst_evaluator',
+        projectProfile: this.projectProfile,
+        exitCode: 1,
+        output: analystVerification.decisionExplanation?.rationale || '',
+        durationMs: 0,
+        capturedArtifacts: [],
+        evidenceSource: 'AnalystVerificationGate',
+        explanation: analystVerification.decisionExplanation?.summary || 'Analyst Verification Gate ruled MISMATCH against task contract.',
+        suggestedRemediation: analystVerification.decisionExplanation?.rationale || null
+      });
+    } else if (isInsufficient) {
+      this.addValidationRecord({
+        validationId: `VAL-ANALYST-${Date.now()}`,
+        status: VALIDATION_STATUSES.INSUFFICIENT_EVIDENCE,
+        category: FAILURE_CATEGORIES.INSUFFICIENT_EVIDENCE,
+        classification: VALIDATION_STATUSES.INSUFFICIENT_EVIDENCE,
+        command: 'analyst_verification_gate',
+        toolchain: 'analyst_evaluator',
+        projectProfile: this.projectProfile,
+        exitCode: 1,
+        output: analystVerification.decisionExplanation?.rationale || '',
+        durationMs: 0,
+        capturedArtifacts: [],
+        evidenceSource: 'AnalystVerificationGate',
+        explanation: analystVerification.decisionExplanation?.summary || 'Analyst Verification Gate found insufficient evidence.',
+        suggestedRemediation: null
+      });
+    }
+  }
+
+  /**
    * Produces an aggregated summary of the manifest.
    * @returns {object} Summary object
    */
@@ -331,18 +411,31 @@ class EvidenceManifest {
     const unverified = this.requirements.filter(r => r.coverageStatus === COVERAGE_STATUSES.UNVERIFIED).length;
     const blocked = this.requirements.filter(r => r.coverageStatus === COVERAGE_STATUSES.BLOCKED).length;
 
+    // Check analyst verification state
+    const isAnalystMismatch = Boolean(this.analystVerification && (
+      this.analystVerification.verdict === 'MISMATCH' ||
+      this.analystVerification.aligned === false
+    ));
+    const isAnalystInsufficient = Boolean(this.analystVerification && (
+      this.analystVerification.verdict === 'INSUFFICIENT_EVIDENCE'
+    ));
+
     // Determine primary failure category if any
     let overallCategory = FAILURE_CATEGORIES.SUCCESS;
     const infraIssues = this.validationRecords.filter(v => v.category === FAILURE_CATEGORIES.VALIDATION_INFRASTRUCTURE_ISSUE);
     const codeDefects = this.validationRecords.filter(v => v.category === FAILURE_CATEGORIES.IMPLEMENTATION_DEFECT);
 
-    if (codeDefects.length > 0) {
+    if (codeDefects.length > 0 || isAnalystMismatch || blocked > 0) {
       overallCategory = FAILURE_CATEGORIES.IMPLEMENTATION_DEFECT;
     } else if (infraIssues.length > 0) {
       overallCategory = FAILURE_CATEGORIES.VALIDATION_INFRASTRUCTURE_ISSUE;
-    } else if (unverified > 0 || (verified === 0 && partial === 0 && total > 0)) {
+    } else if (unverified > 0 || isAnalystInsufficient || (verified === 0 && partial === 0 && total > 0)) {
       overallCategory = FAILURE_CATEGORIES.INSUFFICIENT_EVIDENCE;
     }
+
+    const hasAnyBlockerOrMismatch = blocked > 0 || unverified > 0 || isAnalystMismatch || isAnalystInsufficient;
+    const isFullyVerified = total > 0 && verified === total && !hasAnyBlockerOrMismatch;
+    const canApproveTechnically = total > 0 && (verified + partial) === total && !hasAnyBlockerOrMismatch && overallCategory === FAILURE_CATEGORIES.SUCCESS;
 
     return {
       taskId: this.taskId,
@@ -354,11 +447,11 @@ class EvidenceManifest {
       unverifiedCount: unverified,
       blockedCount: blocked,
       overallCategory,
-      isFullyVerified: total > 0 && verified === total,
-      canApproveTechnically: total > 0 && (verified + partial) === total && blocked === 0 && overallCategory !== FAILURE_CATEGORIES.IMPLEMENTATION_DEFECT,
+      isFullyVerified,
+      canApproveTechnically,
       hasActionableCodeDefect: overallCategory === FAILURE_CATEGORIES.IMPLEMENTATION_DEFECT,
       hasInfrastructureBlocker: overallCategory === FAILURE_CATEGORIES.VALIDATION_INFRASTRUCTURE_ISSUE,
-      remediationSummary: codeDefects[0]?.suggestedRemediation || infraIssues[0]?.suggestedRemediation || null
+      remediationSummary: codeDefects[0]?.suggestedRemediation || this.analystVerification?.decisionExplanation?.rationale || infraIssues[0]?.suggestedRemediation || null
     };
   }
 

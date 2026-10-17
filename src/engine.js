@@ -800,7 +800,10 @@ class OrchestrationEngine extends EventEmitter {
 
         // Fatal Worker Launch / Execution Failure Handling (Phase 10.9)
         if (workerResult.exitCode !== 0 || workerResult.classification === 'SPAWN_ERROR' || workerResult.classification === 'PERMISSION_DENIED') {
-          const isFatalLaunch = workerResult.classification === 'SPAWN_ERROR' || workerResult.classification === 'PERMISSION_DENIED' || workerResult.classification === 'NOT_FOUND';
+          const isFatalLaunch = workerResult.classification === 'SPAWN_ERROR' ||
+            workerResult.classification === 'PERMISSION_DENIED' ||
+            workerResult.classification === 'NOT_FOUND' ||
+            workerResult.classification === 'PROVIDER_LIMIT';
 
           recordEvent({
             eventType: EVENT_CLASSES.ESCALATION,
@@ -822,7 +825,9 @@ class OrchestrationEngine extends EventEmitter {
           });
 
           if (isFatalLaunch) {
-            const fatalMsg = `Worker failed to execute (${workerResult.classification}): ${workerResult.error || 'Subprocess launch error'}`;
+            const fatalMsg = workerResult.classification === 'PROVIDER_LIMIT'
+              ? `Worker failed due to provider rate limit or quota exhaustion: ${workerResult.error || 'Provider resource exhausted'}`
+              : `Worker failed to execute (${workerResult.classification}): ${workerResult.error || 'Subprocess launch error'}`;
             validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.FAILED);
             upsertTask({
               id: taskId,
@@ -830,7 +835,7 @@ class OrchestrationEngine extends EventEmitter {
               completedAt: new Date().toISOString(),
               durationMs: Date.now() - executionContext.startTime,
               error: {
-                code: 'WORKER_EXECUTION_FAILED',
+                code: workerResult.classification === 'PROVIDER_LIMIT' ? 'PROVIDER_LIMIT' : 'WORKER_EXECUTION_FAILED',
                 classification: workerResult.classification,
                 message: fatalMsg
               }
@@ -1190,6 +1195,28 @@ class OrchestrationEngine extends EventEmitter {
         lastVerification = verification;
         upsertTask({ id: taskId, analystVerification: verification });
         logger.setPhase(`analystVerification_round_${revisionRound}`, verification);
+
+        // Reconcile Evidence Manifest with Analyst Verification outcome (Phase 10.9.2 Repair)
+        if (evidenceManifest && typeof evidenceManifest.reconcileWithAnalystVerification === 'function') {
+          evidenceManifest.reconcileWithAnalystVerification(verification);
+          const reconciledSummary = evidenceManifest.summarize();
+          upsertTask({
+            id: taskId,
+            evidenceManifest: evidenceManifest.toJSON(),
+            validationSummary: reconciledSummary
+          });
+          logger.setPhase(`evidenceManifest_round_${revisionRound}`, evidenceManifest.toJSON());
+
+          try {
+            saveArtifact({
+              taskId,
+              artifactType: 'evidence_manifest',
+              name: `evidence-manifest-round-${revisionRound}.json`,
+              content: JSON.stringify(evidenceManifest.toJSON(), null, 2),
+              mimeType: 'application/json'
+            });
+          } catch {}
+        }
 
         let verificationArtifact = null;
         try {

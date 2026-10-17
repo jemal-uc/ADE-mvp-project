@@ -131,6 +131,14 @@ export interface TaskRecord {
     }>;
   } | null;
   validationSummary?: any;
+  userIntent?: any;
+  projectRoots?: {
+    workspace: string;
+    targetDirectory: string;
+    projectRoot: string;
+    relativeProjectDir: string;
+    isMultiProject: boolean;
+  } | null;
   events?: Array<{
     id: number;
     taskId: string;

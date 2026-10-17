@@ -8,6 +8,7 @@
 const { CODEX_EXE, DEFAULT_REVIEW_TIMEOUT_MS } = require('./config');
 const { runProcess, extractJSON } = require('./process');
 const { buildVerificationPrompt } = require('./context-builder');
+const { checkCodexPreflight, CodexPreflightError } = require('./codex-preflight');
 
 /**
  * Valid verification verdicts
@@ -49,6 +50,10 @@ async function verifyTaskImplementation({
   // Zero-tolerance scope guard: If scope evaluation failed, immediately rule MISMATCH
   if (scopeEvaluation && !scopeEvaluation.valid) {
     const violations = scopeEvaluation.violations || [];
+    const hasUnauthorized = violations.some(v => v.includes('Unauthorized') || v.includes('Forbidden'));
+    const rationaleText = hasUnauthorized
+      ? `The worker modified or created unauthorized files outside the task contract target boundaries: ${violations.join('; ')}`
+      : `The worker implementation failed scope deliverable completeness: ${violations.join('; ')}`;
     return {
       verification: {
         taskId,
@@ -56,7 +61,7 @@ async function verifyTaskImplementation({
         aligned: false,
         decisionExplanation: {
           summary: `Analyst Verification Gate: Scope violation detected (${violations.length} violations).`,
-          rationale: `The worker modified or created unauthorized files outside the task contract target boundaries: ${violations.join('; ')}`,
+          rationale: rationaleText,
           evidence: violations,
           confidenceScore: 1.0
         },
@@ -104,8 +109,17 @@ async function verifyTaskImplementation({
     options
   });
 
+  // Run Codex preflight check (validates ADE authorization, Git trust, and cli options)
+  const preflight = checkCodexPreflight(workspacePath, options);
+  if (!preflight.ok) {
+    throw new CodexPreflightError(preflight.status, preflight.error, preflight);
+  }
+
   // Pass prompt via stdin ('-') rather than CLI arguments to eliminate ENAMETOOLONG on Windows
   const args = ['exec', '--sandbox', 'workspace-write'];
+  if (preflight.cliOptions && preflight.cliOptions.length > 0) {
+    args.push(...preflight.cliOptions);
+  }
   if (options.model && !options.model.includes(' / ')) {
     args.push('-m', options.model);
   }

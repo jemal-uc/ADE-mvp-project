@@ -8,13 +8,13 @@ const CODEX_EXE = process.env.CODEX_EXE || 'C:\\Users\\berto\\AppData\\Local\\Op
 const AGY_EXE = process.env.AGY_EXE || 'C:\\Users\\berto\\AppData\\Local\\agy\\bin\\agy.exe';
 const ALLOWED_SANDBOX_ROOT = path.resolve(process.env.ALLOWED_SANDBOX_ROOT || 'C:\\Users\\berto\\Downloads\\Portofolio\\ADE\\sandbox');
 
-const DEFAULT_PLANNING_TIMEOUT_MS = 90000;
-const DEFAULT_WORKER_TIMEOUT_MS = 180000;
-const DEFAULT_VERIFICATION_TIMEOUT_MS = 90000;
-const DEFAULT_REVIEW_TIMEOUT_MS = 90000;
+const DEFAULT_PLANNING_TIMEOUT_MS = 240000;
+const DEFAULT_WORKER_TIMEOUT_MS = 900000;
+const DEFAULT_VERIFICATION_TIMEOUT_MS = 120000;
+const DEFAULT_REVIEW_TIMEOUT_MS = 120000;
 
 const MIN_WORKER_TIMEOUT_MS = 30000;       // 30 seconds floor
-const MAX_WORKER_TIMEOUT_MS = 600000;      // 10 minutes hard ceiling
+const MAX_WORKER_TIMEOUT_MS = 900000;      // 15 minutes hard ceiling
 const DEFAULT_MAX_REVISIONS = 2;
 const MAX_ALLOWED_REVISIONS = 5;
 

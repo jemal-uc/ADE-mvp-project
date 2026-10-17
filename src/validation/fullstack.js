@@ -161,25 +161,74 @@ class FullStackValidationAdapter extends BaseValidationAdapter {
       });
     }
 
-    // 3. Automated Test Execution if test files exist
-    const testCandidates = [
-      path.join(root, 'backend', 'tests'),
-      path.join(root, 'tests')
-    ];
+    // 3. Automated Backend Test Execution if test files exist
+    const testDirs = [];
+    for (const sr of searchRoots) {
+      const candidates = [
+        path.join(sr, 'backend', 'tests'),
+        path.join(sr, 'tests')
+      ];
+      for (const cand of candidates) {
+        if (fs.existsSync(cand) && !testDirs.includes(cand)) {
+          testDirs.push(cand);
+        }
+      }
+    }
+
     let testPassed = true;
     let testOutput = '';
 
-    for (const testDir of testCandidates) {
-      if (fs.existsSync(testDir)) {
-        try {
-          const testRes = await runProcess('python', ['-m', 'unittest', 'discover', '-s', testDir], root, { timeoutMs: 30000 });
-          if (testRes.code === 0) {
-            testOutput += `\nBackend unit tests passed (${path.relative(root, testDir)}): ${testRes.stdout.trim()}`;
-          } else {
-            testPassed = false;
-            testOutput += `\nBackend unit tests failed (${path.relative(root, testDir)}): ${testRes.stderr || testRes.stdout}`;
+    for (const testDir of testDirs) {
+      const backendDir = path.dirname(testDir);
+      const reqFile = path.join(backendDir, 'requirements.txt');
+      let testRunResult = null;
+
+      try {
+        // Try uv with requirements if requirements.txt exists
+        if (fs.existsSync(reqFile)) {
+          testRunResult = await runProcess(
+            'uv',
+            ['run', '--with-requirements', 'requirements.txt', 'python', '-m', 'pytest', path.basename(testDir)],
+            backendDir,
+            { timeoutMs: 45000 }
+          );
+        }
+
+        // Fallback to python -m pytest if uv failed or wasn't applicable
+        if (!testRunResult || testRunResult.code !== 0) {
+          const pytestRes = await runProcess(
+            'python',
+            ['-m', 'pytest', path.basename(testDir)],
+            backendDir,
+            { timeoutMs: 30000 }
+          );
+          if (pytestRes.code === 0 || !testRunResult) {
+            testRunResult = pytestRes;
           }
-        } catch {}
+        }
+
+        // Fallback to python -m unittest
+        if (!testRunResult || testRunResult.code !== 0) {
+          const unittestRes = await runProcess(
+            'python',
+            ['-m', 'unittest', 'discover', '-s', testDir],
+            root,
+            { timeoutMs: 20000 }
+          );
+          if (unittestRes.code === 0 || !testRunResult) {
+            testRunResult = unittestRes;
+          }
+        }
+
+        if (testRunResult && testRunResult.code === 0) {
+          testOutput += `\nBackend automated tests passed (${path.relative(root, testDir)}):\n${testRunResult.stdout.trim()}`;
+        } else if (testRunResult) {
+          testPassed = false;
+          testOutput += `\nBackend automated tests failed (${path.relative(root, testDir)}):\n${testRunResult.stderr || testRunResult.stdout}`;
+        }
+      } catch (err) {
+        testPassed = false;
+        testOutput += `\nBackend test execution error: ${err.message}`;
       }
     }
 
@@ -188,17 +237,60 @@ class FullStackValidationAdapter extends BaseValidationAdapter {
         status: VALIDATION_STATUSES.FAILED_ASSERTION,
         exitCode: 1,
         output: testOutput.trim(),
-        command: 'python -m unittest discover',
+        command: 'backend_api_tests',
         toolchain: 'python',
         projectProfile: 'fullstack-fastapi-react',
         evidenceSource: this.name,
-        explanation: 'Backend integration tests failed.',
+        explanation: 'Backend automated API tests failed assertions.',
         suggestedRemediation: 'Inspect the failing test assertions and align backend behavior.'
       });
     }
 
-    // Success: All required components exist and pass syntax
-    const summaryOutput = `FullStack Validation PASSED: Full-Stack application verified successfully.\nFound components:\n${foundComponents.map(f => `  + ${f}`).join('\n')}\n${pyOutput}${testOutput}`;
+    // 4. Frontend Type Checking and Build Verification
+    const frontendDirs = [];
+    for (const sr of searchRoots) {
+      const candidates = [
+        path.join(sr, 'frontend'),
+        sr
+      ];
+      for (const cand of candidates) {
+        if (fs.existsSync(path.join(cand, 'package.json')) && !frontendDirs.includes(cand)) {
+          frontendDirs.push(cand);
+        }
+      }
+    }
+
+    let feOutput = '';
+    for (const feDir of frontendDirs) {
+      const nodeModules = path.join(feDir, 'node_modules');
+      if (fs.existsSync(nodeModules)) {
+        try {
+          const buildRes = await runProcess('npm', ['run', 'build'], feDir, { timeoutMs: 60000 });
+          if (buildRes.code === 0) {
+            feOutput += `\nFrontend build & typecheck passed (${path.relative(root, feDir)}):\n${buildRes.stdout.trim()}`;
+          } else {
+            return createValidationRecord({
+              status: VALIDATION_STATUSES.BUILD_FAILED,
+              exitCode: buildRes.code || 1,
+              output: `Frontend build / TypeScript typecheck failed:\n${buildRes.stderr || buildRes.stdout}`,
+              command: 'npm run build',
+              toolchain: 'node_and_typescript',
+              projectProfile: 'fullstack-fastapi-react',
+              evidenceSource: this.name,
+              explanation: 'Frontend build or TypeScript strict type checking failed.',
+              suggestedRemediation: 'Fix the TypeScript type errors or Vite build configuration in the frontend codebase.'
+            });
+          }
+        } catch (err) {
+          feOutput += `\nFrontend build execution error: ${err.message}`;
+        }
+      } else {
+        feOutput += `\nFrontend dependencies not installed (${path.relative(root, feDir)}/node_modules missing). Typecheck deferred.`;
+      }
+    }
+
+    // Success: All required components exist and pass syntax/tests/build
+    const summaryOutput = `FullStack Validation PASSED: Full-Stack application verified successfully.\nFound components:\n${foundComponents.map(f => `  + ${f}`).join('\n')}\n${pyOutput}${testOutput}${feOutput}`;
 
     return createValidationRecord({
       status: VALIDATION_STATUSES.PASSED,
@@ -208,7 +300,7 @@ class FullStackValidationAdapter extends BaseValidationAdapter {
       toolchain: 'python_and_node',
       projectProfile: 'fullstack-fastapi-react',
       evidenceSource: this.name,
-      explanation: 'All mandatory full-stack application components exist and passed verification.'
+      explanation: 'All mandatory full-stack application components exist, backend tests pass, and frontend builds cleanly.'
     });
   }
 }
