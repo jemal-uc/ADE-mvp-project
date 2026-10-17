@@ -41,7 +41,7 @@ async function runLiveApiTest() {
   const dbTask = getTask(data.taskId);
   assert.ok(dbTask, 'Task must exist in SQLite database');
   assert.strictEqual(dbTask.id, data.taskId);
-  assert.ok(['COMPLETED', 'FAILED'].includes(dbTask.status));
+  assert.ok(['COMPLETED', 'FAILED', 'NEEDS_HUMAN_REVIEW'].includes(dbTask.status));
   console.log(`SQLite Record Verified: ID=${dbTask.id}, Status=${dbTask.status}, Duration=${dbTask.durationMs}ms`);
 
   if (dbTask.plan) {

@@ -18,8 +18,8 @@ const MAX_WORKER_TIMEOUT_MS = 600000;      // 10 minutes hard ceiling
 const DEFAULT_MAX_REVISIONS = 2;
 const MAX_ALLOWED_REVISIONS = 5;
 
-const BUILD_ID = '10.4.1-b56d48b';
-const COMMIT_ID = 'b56d48b';
+const BUILD_ID = '10.4.2-b2ce90f';
+const COMMIT_ID = 'b2ce90f';
 
 module.exports = {
   CODEX_EXE,

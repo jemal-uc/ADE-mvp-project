@@ -519,6 +519,18 @@ class OrchestrationEngine extends EventEmitter {
           executionStage: TASK_STATES.IMPLEMENTING
         });
 
+        // Derive concise revision feedback from previous round if in revision loop
+        let revisionFeedback = null;
+        if (revisionRound > 1) {
+          if (lastReview && !lastReview.isApproved) {
+            const unsatisfied = (lastReview.criteriaEvaluations || []).filter(c => !c.satisfied);
+            revisionFeedback = `QA Reviewer Feedback: ${lastReview.qaVerdict || ''}` +
+              (unsatisfied.length > 0 ? `\nUnsatisfied criteria:\n${unsatisfied.map(c => `- ${c.criterion}: ${c.evidence || 'Failed'}`).join('\n')}` : '');
+          } else if (lastVerification && lastVerification.verdict !== VERIFICATION_VERDICTS.ALIGNED) {
+            revisionFeedback = `Analyst Verification Feedback: ${lastVerification.decisionExplanation?.summary || ''}\nRationale: ${lastVerification.decisionExplanation?.rationale || ''}`;
+          }
+        }
+
         // Execute Worker with child process tracking
         const workerResult = await workerAgent.executeWork(
           planResult.taskPlan,
@@ -529,6 +541,7 @@ class OrchestrationEngine extends EventEmitter {
             model: workerAgent.model,
             contract: activeContract,
             revisionRound,
+            revisionFeedback,
             onSpawn: (proc) => {
               executionContext.activePid = proc.pid;
             }
@@ -915,7 +928,8 @@ class OrchestrationEngine extends EventEmitter {
             testEvidence,
             model: reviewerAgent.model,
             contract: activeContract,
-            scopeEvaluation
+            scopeEvaluation,
+            revisionFeedback
           }
         );
 
@@ -1146,6 +1160,13 @@ class OrchestrationEngine extends EventEmitter {
     } catch (err) {
       const isSecurity = err instanceof SecurityError;
       const errorStatus = isSecurity ? TASK_STATES.BLOCKED : TASK_STATES.FAILED;
+      const isSpawnError = Boolean(
+        err.message?.includes('ENAMETOOLONG') ||
+        err.message?.includes('SPAWN_ERROR') ||
+        err.message?.includes('command line length') ||
+        err.code === 'SPAWN_ERROR'
+      );
+      const failureCode = err.code || (isSecurity ? 'SECURITY_VIOLATION' : (isSpawnError ? 'SPAWN_ERROR' : 'EXECUTION_ERROR'));
 
       recordEvent({
         eventType: EVENT_TYPES.ERROR_OCCURRED,
@@ -1154,7 +1175,7 @@ class OrchestrationEngine extends EventEmitter {
         recipientAgentId: 'all',
         recipientRole: 'all',
         message: `Task execution failed: ${err.message}`,
-        payload: { error: err.message, code: err.code || (isSecurity ? 'SECURITY_VIOLATION' : 'EXECUTION_ERROR') },
+        payload: { error: err.message, code: failureCode },
         executionStage: errorStatus
       });
 
@@ -1165,7 +1186,7 @@ class OrchestrationEngine extends EventEmitter {
         completedAt: new Date().toISOString(),
         durationMs: totalDurationMs,
         error: {
-          code: err.code || (isSecurity ? 'SECURITY_VIOLATION' : 'EXECUTION_ERROR'),
+          code: failureCode,
           name: err.name,
           message: err.message,
           stack: err.stack

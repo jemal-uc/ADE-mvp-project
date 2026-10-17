@@ -7,6 +7,8 @@
 const { spawn, execSync } = require('child_process');
 const { redactSecrets } = require('./security');
 
+const MAX_WINDOWS_CLI_BUDGET = 8192; // Safe ceiling well below Win32 32767 limit
+
 /**
  * Spawns an executable with argument arrays and strict security controls.
  * @param {string} exe Path to binary
@@ -15,7 +17,9 @@ const { redactSecrets } = require('./security');
  * @param {object} [options]
  * @param {number} [options.timeoutMs=60000] Timeout in milliseconds
  * @param {object} [options.env={}] Additional environment variables
- * @returns {Promise<{code: number, stdout: string, stderr: string, durationMs: number, timedOut: boolean}>}
+ * @param {string|Buffer} [options.input] Optional input data to pipe to stdin
+ * @param {Function} [options.onSpawn] Hook called with ChildProcess instance
+ * @returns {Promise<{code: number, stdout: string, stderr: string, durationMs: number, timedOut: boolean, classification: string, pid: number|null}>}
  */
 function runProcess(exe, args, cwd, options = {}) {
   const timeoutMs = options.timeoutMs || 60000;
@@ -28,23 +32,67 @@ function runProcess(exe, args, cwd, options = {}) {
     let timedOut = false;
     let procEnded = false;
 
-    // Strict security: shell: false prevents shell injection and metacharacter expansion
-    const proc = spawn(exe, args, {
-      cwd,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      shell: false,
-      windowsHide: true,
-      env
-    });
+    // Command-line length budget guard: On Windows, CreateProcessW limit is 32767.
+    // Proactively block oversized CLI arguments to prevent spawn ENAMETOOLONG.
+    if (process.platform === 'win32' && Array.isArray(args)) {
+      const estimatedCmdLength = (exe ? exe.length : 0) + 1 + args.reduce((sum, a) => sum + (typeof a === 'string' ? a.length + 3 : 0), 0);
+      if (estimatedCmdLength > MAX_WINDOWS_CLI_BUDGET) {
+        const errorMsg = `Command line length (${estimatedCmdLength} chars) exceeds safe Windows CLI argument budget (${MAX_WINDOWS_CLI_BUDGET} chars). Pass large prompts via stdin (options.input) instead of CLI arguments to prevent spawn ENAMETOOLONG.`;
+        return resolve({
+          code: -1,
+          stdout: '',
+          stderr: errorMsg,
+          durationMs: 0,
+          timedOut: false,
+          classification: 'SPAWN_ERROR',
+          pid: null
+        });
+      }
+    }
+
+    let proc;
+    try {
+      // Strict security: shell: false prevents shell injection and metacharacter expansion
+      proc = spawn(exe, args, {
+        cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: false,
+        windowsHide: true,
+        env
+      });
+    } catch (spawnErr) {
+      const durationMs = Date.now() - startTime;
+      const cleanErr = redactSecrets(spawnErr.message);
+      return resolve({
+        code: -1,
+        stdout: '',
+        stderr: cleanErr,
+        durationMs,
+        timedOut: false,
+        classification: 'SPAWN_ERROR',
+        pid: null
+      });
+    }
 
     if (typeof options.onSpawn === 'function') {
       try { options.onSpawn(proc); } catch {}
     }
 
-    // Close stdin immediately to prevent CLI agents from hanging on unclosed stdin streams
-    try {
-      proc.stdin.end();
-    } catch {}
+    // Transport input to stdin if provided, otherwise close stdin immediately to prevent CLI hangs
+    if (proc.stdin) {
+      if (options.input !== undefined && options.input !== null) {
+        try {
+          proc.stdin.write(options.input);
+          proc.stdin.end();
+        } catch {
+          try { proc.stdin.end(); } catch {}
+        }
+      } else {
+        try {
+          proc.stdin.end();
+        } catch {}
+      }
+    }
 
     proc.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
@@ -74,6 +122,14 @@ function runProcess(exe, args, cwd, options = {}) {
     function classifyExecution(code, out, err, isTimeout) {
       if (isTimeout) return 'TIMEOUT';
       const combined = `${out}\n${err}`.toLowerCase();
+      if (
+        combined.includes('enametoolong') ||
+        combined.includes('command line length') ||
+        combined.includes('spawn error') ||
+        combined.includes('error_filename_exced_range')
+      ) {
+        return 'SPAWN_ERROR';
+      }
       if (
         combined.includes('rate_limit') ||
         combined.includes('insufficient_quota') ||
@@ -174,5 +230,6 @@ function extractJSON(text) {
 
 module.exports = {
   runProcess,
-  extractJSON
+  extractJSON,
+  MAX_WINDOWS_CLI_BUDGET
 };

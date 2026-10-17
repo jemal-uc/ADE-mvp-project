@@ -101,6 +101,68 @@ function formatBytes(bytes?: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+function getCollaborationStatusInfo(isLive: boolean, currentStage?: string) {
+  const stage = (currentStage || '').toUpperCase();
+  if (isLive) {
+    return {
+      label: 'LIVE COLLABORATION',
+      dotColor: '#10b981',
+      color: '#34d399',
+      bg: 'rgba(16, 185, 129, 0.15)',
+      border: 'rgba(16, 185, 129, 0.3)',
+      pulse: true
+    };
+  }
+  if (stage === 'COMPLETED') {
+    return {
+      label: 'TASK COMPLETED (ARCHIVED)',
+      dotColor: '#38bdf8',
+      color: '#38bdf8',
+      bg: 'rgba(56, 189, 248, 0.15)',
+      border: 'rgba(56, 189, 248, 0.3)',
+      pulse: false
+    };
+  }
+  if (stage === 'FAILED') {
+    return {
+      label: 'TASK FAILED (ARCHIVED)',
+      dotColor: '#ef4444',
+      color: '#f87171',
+      bg: 'rgba(239, 68, 68, 0.15)',
+      border: 'rgba(239, 68, 68, 0.3)',
+      pulse: false
+    };
+  }
+  if (stage === 'NEEDS_HUMAN_REVIEW') {
+    return {
+      label: 'AWAITING HUMAN REVIEW',
+      dotColor: '#f59e0b',
+      color: '#fbbf24',
+      bg: 'rgba(245, 158, 11, 0.15)',
+      border: 'rgba(245, 158, 11, 0.3)',
+      pulse: true
+    };
+  }
+  if (stage === 'CANCELLED' || stage === 'TIMED_OUT' || stage === 'BLOCKED') {
+    return {
+      label: `TASK ${stage} (ARCHIVED)`,
+      dotColor: '#94a3b8',
+      color: '#94a3b8',
+      bg: 'rgba(148, 163, 184, 0.15)',
+      border: 'rgba(148, 163, 184, 0.3)',
+      pulse: false
+    };
+  }
+  return {
+    label: 'COLLABORATION ROOM (IDLE)',
+    dotColor: '#64748b',
+    color: '#94a3b8',
+    bg: 'rgba(100, 116, 139, 0.15)',
+    border: 'rgba(100, 116, 139, 0.3)',
+    pulse: false
+  };
+}
+
 export const InterAgentConversationView: React.FC<InterAgentConversationViewProps> = ({
   taskId,
   events,
@@ -109,6 +171,7 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
   onRefresh
 }) => {
   const activeStageDesc = getActiveStageDescription(currentStage);
+  const statusInfo = getCollaborationStatusInfo(isLive, currentStage);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [classFilter, setClassFilter] = useState<string>('ALL');
   const [roundFilter, setRoundFilter] = useState<string>('ALL');
@@ -238,9 +301,9 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
                 fontWeight: 600,
                 padding: '0.2rem 0.55rem',
                 borderRadius: '12px',
-                backgroundColor: isLive ? 'rgba(16, 185, 129, 0.15)' : 'rgba(148, 163, 184, 0.15)',
-                color: isLive ? '#34d399' : '#94a3b8',
-                border: `1px solid ${isLive ? 'rgba(16, 185, 129, 0.3)' : 'rgba(148, 163, 184, 0.3)'}`
+                backgroundColor: statusInfo.bg,
+                color: statusInfo.color,
+                border: `1px solid ${statusInfo.border}`
               }}
             >
               <span
@@ -248,12 +311,12 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
                   width: '7px',
                   height: '7px',
                   borderRadius: '50%',
-                  backgroundColor: isLive ? '#10b981' : '#64748b',
-                  boxShadow: isLive ? '0 0 8px #10b981' : 'none',
-                  animation: isLive ? 'pulse 2s infinite' : 'none'
+                  backgroundColor: statusInfo.dotColor,
+                  boxShadow: statusInfo.pulse ? `0 0 8px ${statusInfo.dotColor}` : 'none',
+                  animation: statusInfo.pulse ? 'pulse 2s infinite' : 'none'
                 }}
               />
-              {isLive ? 'LIVE COLLABORATION' : 'DISCONNECTED'}
+              {statusInfo.label}
             </div>
           </div>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.82rem', margin: '0.25rem 0 0' }}>

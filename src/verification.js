@@ -7,6 +7,7 @@
 
 const { CODEX_EXE, DEFAULT_REVIEW_TIMEOUT_MS } = require('./config');
 const { runProcess, extractJSON } = require('./process');
+const { buildVerificationPrompt } = require('./context-builder');
 
 /**
  * Valid verification verdicts
@@ -92,85 +93,30 @@ async function verifyTaskImplementation({
     };
   }
 
-  // Build verification prompt for the Analyst
-  let scopeInfo = 'Scope Boundary Compliance: PASSED (All modified files are authorized target files).';
-  if (scopeEvaluation && scopeEvaluation.modifiedFiles) {
-    scopeInfo += `\nModified files: ${scopeEvaluation.modifiedFiles.join(', ')}`;
-    if (scopeEvaluation.createdFiles?.length) {
-      scopeInfo += `\nCreated files: ${scopeEvaluation.createdFiles.join(', ')}`;
-    }
-  }
+  const prompt = buildVerificationPrompt({
+    taskId,
+    originalRequest,
+    targetFiles,
+    criteria,
+    scopeEvaluation,
+    gitDiff,
+    testEvidence,
+    options
+  });
 
-  let testInfo = 'Test Evidence: Not executed.';
-  if (testEvidence) {
-    testInfo = `Test Evidence:
-Strategy: ${testEvidence.strategy || 'standard'}
-Status: ${testEvidence.status || (testEvidence.passed ? 'PASSED' : 'FAILED')} (Exit Code: ${testEvidence.exitCode})
-Command: ${testEvidence.command || 'N/A'}
-Output:
-${(testEvidence.output || '').slice(0, 2000)}`;
-  }
-
-  const prompt = `You are the Senior System Analyst responsible for the Analyst Verification Gate.
-Your role is to independently verify whether the implementation worker's code diff matches the original user request and acceptance criteria in the immutable task contract.
-
-Task ID: ${taskId}
-Original User Request: "${originalRequest}"
-Authorized Target Files: ${targetFiles.join(', ')}
-
-Acceptance Criteria:
-${JSON.stringify(criteria, null, 2)}
-
-${scopeInfo}
-
-Comprehensive Git Diff:
-${gitDiff.slice(0, 10000)}
-
-${testInfo}
-
-Verification Guidelines:
-1. Compare the diff against EVERY acceptance criterion.
-2. Check for unwanted/extraneous features that violate user intent (negative requirements).
-3. Determine verdict:
-   - "ALIGNED": All criteria met, no unwanted features, diff strictly satisfies contract.
-   - "MISMATCH": Criteria unmet, unwanted features introduced, or incorrect implementation.
-   - "INSUFFICIENT_EVIDENCE": Cannot verify due to ambiguous or incomplete output.
-4. Provide structured decision explanation with summary, detailed rationale, specific evidence list, and confidenceScore (0.0 - 1.0).
-
-Return ONLY a valid JSON object adhering to this schema:
-{
-  "taskId": "${taskId}",
-  "verdict": "ALIGNED" | "MISMATCH" | "INSUFFICIENT_EVIDENCE",
-  "aligned": true | false,
-  "decisionExplanation": {
-    "summary": "One-line verification summary",
-    "rationale": "Detailed analytical rationale explaining why this implementation does or does not align with requirements",
-    "evidence": ["Specific diff snippet or test result line 1", "Evidence line 2"],
-    "confidenceScore": 0.95
-  },
-  "criteriaEvaluations": [
-    {
-      "criterion": "Description of criterion",
-      "satisfied": true | false,
-      "evidence": "Specific evidence from diff"
-    }
-  ]
-}
-
-Return raw JSON only without markdown formatting.`;
-
+  // Pass prompt via stdin ('-') rather than CLI arguments to eliminate ENAMETOOLONG on Windows
   const args = ['exec', '--sandbox', 'workspace-write'];
   if (options.model && !options.model.includes(' / ')) {
     args.push('-m', options.model);
   }
-  args.push(prompt);
+  args.push('-');
 
   try {
     const result = await runProcess(
       CODEX_EXE,
       args,
       workspacePath,
-      { timeoutMs }
+      { timeoutMs, input: prompt }
     );
 
     if (result.timedOut) {
