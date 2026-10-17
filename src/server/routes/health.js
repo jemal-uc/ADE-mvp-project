@@ -3,7 +3,7 @@
  */
 
 const { getOrCreateSessionToken } = require('../middleware/security');
-const { VERSION } = require('../../config');
+const { VERSION, BUILD_ID, COMMIT_ID } = require('../../config');
 const { getDb } = require('../../db');
 
 async function healthRoutes(fastify, options) {
@@ -21,11 +21,22 @@ async function healthRoutes(fastify, options) {
       status: 'ok',
       service: 'ade-orchestrator',
       version: VERSION,
+      buildId: BUILD_ID,
+      commitId: COMMIT_ID,
+      pid: process.pid,
       platform: process.platform,
       arch: process.arch,
       nodeVersion: process.version,
       uptimeSeconds: Math.floor(process.uptime()),
       database: dbStatus,
+      features: [
+        'collaboration-room',
+        'analyst-verification-gate',
+        'qa-revision-loop',
+        'human-review-handoff',
+        'pause-revisions',
+        'inter-agent-events-v1.1'
+      ],
       timestamp: new Date().toISOString()
     };
   });

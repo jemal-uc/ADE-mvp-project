@@ -24,6 +24,8 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
   const [customPath, setCustomPath] = useState<string>('');
   const [prompt, setPrompt] = useState<string>('');
   const [testCmd, setTestCmd] = useState<string>('npm test');
+  const [workerTimeoutSec, setWorkerTimeoutSec] = useState<number>(180);
+  const [maxRevisions, setMaxRevisions] = useState<number>(2);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -70,7 +72,11 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
         prompt: prompt.trim(),
         workspace: activePath,
         testCmd: testCmd.trim() ? testCmd.trim() : undefined,
-        roles
+        roles,
+        timeouts: {
+          worker: workerTimeoutSec * 1000
+        },
+        maxRevisions
       });
 
       if (res.success && res.taskId) {
@@ -196,6 +202,42 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
             >
               Math Geometry Helper
             </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Worker Timeout Deadline</label>
+            <select
+              value={workerTimeoutSec}
+              onChange={(e) => setWorkerTimeoutSec(Number(e.target.value))}
+            >
+              <option value={120}>120s (Fast / Micro-task)</option>
+              <option value={180}>180s (Standard Default)</option>
+              <option value={300}>300s (Extended / Complex Code)</option>
+              <option value={480}>480s (Large File / Full Module)</option>
+              <option value={600}>600s (Max Bounded)</option>
+            </select>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+              Hard deadline for Google Antigravity. Bounded between 30s and 600s.
+            </div>
+          </div>
+
+          <div className="form-group" style={{ marginBottom: 0 }}>
+            <label>Max Revision Rounds</label>
+            <select
+              value={maxRevisions}
+              onChange={(e) => setMaxRevisions(Number(e.target.value))}
+            >
+              <option value={1}>1 Round (No Revisions)</option>
+              <option value={2}>2 Rounds (Standard Default)</option>
+              <option value={3}>3 Rounds (Iterative Refinement)</option>
+              <option value={4}>4 Rounds</option>
+              <option value={5}>5 Rounds (Max Allowed)</option>
+            </select>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+              Max cycles of rejection by QA before escalating to human review.
+            </div>
           </div>
         </div>
 

@@ -331,6 +331,13 @@ export async function submitTask(params: {
   workspace: string;
   testCmd?: string;
   roles?: Record<string, string>;
+  timeouts?: {
+    planning?: number;
+    worker?: number;
+    review?: number;
+    verification?: number;
+  };
+  maxRevisions?: number;
 }): Promise<{ success: boolean; taskId: string; task: TaskRecord }> {
   const headers = await getHeaders();
   const res = await fetch('/api/tasks', {
@@ -597,7 +604,9 @@ export async function requestHumanReview(taskId: string, reason?: string): Promi
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Failed to request human review.');
+    const error: any = new Error(err.message || 'Failed to request human review.');
+    error.statusCode = res.status;
+    throw error;
   }
   return res.json();
 }
@@ -611,7 +620,9 @@ export async function pauseRevisions(taskId: string, reason?: string): Promise<{
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || 'Failed to pause revisions.');
+    const error: any = new Error(err.message || 'Failed to pause revisions.');
+    error.statusCode = res.status;
+    throw error;
   }
   return res.json();
 }

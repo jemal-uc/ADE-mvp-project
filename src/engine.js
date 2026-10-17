@@ -20,6 +20,16 @@ const { takeWorkspaceSnapshot, evaluateScope, generateComprehensiveDiff } = requ
 const { executeTestStrategy, TEST_STATUSES } = require('./testing');
 const { verifyTaskImplementation, VERIFICATION_VERDICTS } = require('./verification');
 const {
+  DEFAULT_PLANNING_TIMEOUT_MS,
+  DEFAULT_WORKER_TIMEOUT_MS,
+  DEFAULT_VERIFICATION_TIMEOUT_MS,
+  DEFAULT_REVIEW_TIMEOUT_MS,
+  MIN_WORKER_TIMEOUT_MS,
+  MAX_WORKER_TIMEOUT_MS,
+  DEFAULT_MAX_REVISIONS,
+  MAX_ALLOWED_REVISIONS
+} = require('./config');
+const {
   upsertTask,
   getTask,
   listTasks: dbListTasks,
@@ -55,13 +65,39 @@ class OrchestrationEngine extends EventEmitter {
       roles = { ...roles, ...params.roles };
     }
 
+    const rawTimeouts = params.timeouts || {};
+    const workerTimeout = rawTimeouts.worker !== undefined
+      ? Math.min(Math.max(Number(rawTimeouts.worker), MIN_WORKER_TIMEOUT_MS), MAX_WORKER_TIMEOUT_MS)
+      : DEFAULT_WORKER_TIMEOUT_MS;
+    const planningTimeout = rawTimeouts.planning !== undefined
+      ? Math.min(Math.max(Number(rawTimeouts.planning), 10000), 300000)
+      : DEFAULT_PLANNING_TIMEOUT_MS;
+    const reviewTimeout = rawTimeouts.review !== undefined
+      ? Math.min(Math.max(Number(rawTimeouts.review), 10000), 300000)
+      : DEFAULT_REVIEW_TIMEOUT_MS;
+    const verificationTimeout = rawTimeouts.verification !== undefined
+      ? Math.min(Math.max(Number(rawTimeouts.verification), 10000), 300000)
+      : DEFAULT_VERIFICATION_TIMEOUT_MS;
+
+    const validatedTimeouts = {
+      ...rawTimeouts,
+      worker: workerTimeout,
+      planning: planningTimeout,
+      review: reviewTimeout,
+      verification: verificationTimeout
+    };
+
+    const maxRevisions = params.maxRevisions !== undefined
+      ? Math.min(Math.max(Number(params.maxRevisions), 0), MAX_ALLOWED_REVISIONS)
+      : DEFAULT_MAX_REVISIONS;
+
     return {
       taskPrompt: params.task.trim(),
       workspace: validatedWorkspace,
       roles,
       testCmd: params.testCmd ? String(params.testCmd).trim() : null,
-      timeouts: params.timeouts || {},
-      maxRevisions: params.maxRevisions !== undefined ? Number(params.maxRevisions) : 2
+      timeouts: validatedTimeouts,
+      maxRevisions
     };
   }
 
@@ -132,11 +168,21 @@ class OrchestrationEngine extends EventEmitter {
   requestHumanReview(taskId, reason = 'Human review requested by user.') {
     const task = getTask(taskId);
     if (!task) {
-      throw new Error(`Task "${taskId}" not found.`);
+      const err = new Error(`Task "${taskId}" not found.`);
+      err.statusCode = 404;
+      throw err;
     }
 
-    if (isTerminalState(task.status) && task.status !== TASK_STATES.NEEDS_HUMAN_REVIEW) {
-      return { success: false, message: `Task is already in terminal state: ${task.status}` };
+    if (task.status === TASK_STATES.NEEDS_HUMAN_REVIEW) {
+      return { success: true, taskId, status: task.status, alreadyInReview: true, message: 'Task is already in human review state.' };
+    }
+
+    if (isTerminalState(task.status)) {
+      return {
+        success: false,
+        statusCode: 409,
+        message: `Cannot request human review: Task "${taskId}" is already in terminal state "${task.status}".`
+      };
     }
 
     // Stop active child process if running
@@ -521,24 +567,38 @@ class OrchestrationEngine extends EventEmitter {
             error: {
               code: 'WORKER_TIMEOUT',
               classification: workerResult.classification || 'TIMEOUT',
-              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}. Partial unverified diff captured (${partialDiff.length} bytes).`
+              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}. Partial unverified diff captured (${partialDiff.length} bytes).`,
+              remediation: 'Worker exceeded allotted execution deadline. For complex assets (e.g. standalone HTML applications), configure an extended worker timeout (up to 600s) in task options.',
+              partialDiffBytes: partialDiff ? partialDiff.length : 0,
+              partialArtifactId: partialArtifact ? partialArtifact.id : null
             }
           });
 
           recordEvent({
-            eventType: EVENT_CLASSES.SYSTEM_TELEMETRY,
+            eventType: EVENT_CLASSES.ESCALATION,
             senderAgentId: 'system',
             senderRole: 'system',
             recipientAgentId: 'all',
             recipientRole: 'all',
             revisionRound,
             contractHash: activeContract.contractHash,
-            message: `Worker timed out after ${workerResult.durationMs}ms (Round ${revisionRound}). Captured partial diff (${partialDiff.length} bytes).`,
+            message: `⚠️ Worker execution timed out after ${(workerResult.durationMs / 1000).toFixed(1)}s (Round ${revisionRound}). Captured partial diff (${partialDiff.length} bytes).`,
             payload: {
               classification: workerResult.classification || 'TIMEOUT',
               durationMs: workerResult.durationMs,
               partialDiffBytes: partialDiff.length,
-              partialScopeValid: partialScope.valid
+              partialScopeValid: partialScope.valid,
+              remediation: 'Worker exceeded allotted execution deadline. Configure an extended deadline in task options.'
+            },
+            decisionExplanation: {
+              summary: 'Worker execution deadline exceeded',
+              rationale: `Subprocess was terminated after reaching timeout of ${(timeouts.worker / 1000 || 180)}s. Subprocess tree killed cleanly.`,
+              evidence: [
+                `Elapsed time: ${workerResult.durationMs}ms`,
+                `Exit classification: ${workerResult.classification || 'TIMEOUT'}`,
+                `Partial diff preserved: ${partialDiff.length} bytes`
+              ],
+              confidenceScore: 1.0
             },
             artifactReferences: partialArtifact ? [partialArtifact] : null,
             executionStage: TASK_STATES.TIMED_OUT

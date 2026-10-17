@@ -6,7 +6,62 @@ interface InterAgentConversationViewProps {
   taskId: string;
   events: InterAgentEvent[];
   isLive: boolean;
+  currentStage?: string;
   onRefresh: () => void;
+}
+
+function getActiveStageDescription(stage?: string) {
+  if (!stage) return null;
+  const s = stage.toUpperCase();
+  if (s === 'PLANNING') {
+    return {
+      agent: 'OpenAI Codex (Analyst)',
+      text: 'Drafting task contract and defining acceptance criteria...',
+      icon: '🧠',
+      color: '#a855f7'
+    };
+  }
+  if (s === 'IMPLEMENTING') {
+    return {
+      agent: 'Google Antigravity (Implementation Worker)',
+      text: 'Modifying files and writing code in sandbox workspace...',
+      icon: '⚡',
+      color: '#f59e0b'
+    };
+  }
+  if (s === 'VERIFYING') {
+    return {
+      agent: 'OpenAI Codex (Analyst Gate)',
+      text: 'Verifying implementation alignment against task contract...',
+      icon: '🔍',
+      color: '#8b5cf6'
+    };
+  }
+  if (s === 'TESTING') {
+    return {
+      agent: 'Orchestrator Test Harness',
+      text: 'Running workspace test suite...',
+      icon: '🧪',
+      color: '#06b6d4'
+    };
+  }
+  if (s === 'REVIEWING') {
+    return {
+      agent: 'OpenAI Codex (QA Reviewer)',
+      text: 'Evaluating code diff and test evidence for technical approval...',
+      icon: '🧐',
+      color: '#10b981'
+    };
+  }
+  if (s === 'NEEDS_HUMAN_REVIEW') {
+    return {
+      agent: 'Awaiting Human Review',
+      text: 'Task revisions paused. Awaiting human inspection or approval.',
+      icon: '✋',
+      color: '#fbbf24'
+    };
+  }
+  return null;
 }
 
 function getRoleInfo(role?: string | null) {
@@ -50,8 +105,10 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
   taskId,
   events,
   isLive,
+  currentStage,
   onRefresh
 }) => {
+  const activeStageDesc = getActiveStageDescription(currentStage);
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [classFilter, setClassFilter] = useState<string>('ALL');
   const [roundFilter, setRoundFilter] = useState<string>('ALL');
@@ -348,34 +405,73 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
             No inter-agent messages match the active filters.
           </div>
         ) : (
-          filteredEvents.map((ev, idx) => {
-            const senderRole = getRoleInfo(ev.senderRole);
-            const recipientRole = getRoleInfo(ev.recipientRole);
-            const badge = getEventClassBadge(ev.eventType || ev.event_type);
-            const messageText = ev.content || ev.message || '';
-            const roundNumber = ev.revisionRound || 1;
-            const explanation = ev.decisionExplanation || ev.payload?.decisionExplanation;
+          (() => {
+            let lastRound = 0;
+            return filteredEvents.map((ev, idx) => {
+              const senderRole = getRoleInfo(ev.senderRole);
+              const recipientRole = getRoleInfo(ev.recipientRole);
+              const badge = getEventClassBadge(ev.eventType || ev.event_type);
+              const messageText = ev.content || ev.message || '';
+              const roundNumber = ev.revisionRound || 1;
+              const explanation = ev.decisionExplanation || ev.payload?.decisionExplanation;
 
-            // Check if this is an Analyst Verification event
-            const isVerification = (ev.eventType || ev.event_type || '').includes('ANALYST_VERIFICATION');
-            const verdict = ev.payload?.verdict;
+              // Check if this is an Analyst Verification event
+              const isVerification = (ev.eventType || ev.event_type || '').includes('ANALYST_VERIFICATION');
+              const verdict = ev.payload?.verdict;
 
-            return (
-              <div
-                key={ev.sequenceNumber || ev.id || idx}
-                style={{
-                  backgroundColor: 'var(--bg-secondary)',
-                  border: `1px solid ${senderRole.color}33`,
-                  borderLeft: `4px solid ${senderRole.color}`,
-                  borderRadius: '8px',
-                  padding: '0.9rem 1.1rem',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.55rem',
-                  transition: 'box-shadow 0.15s ease',
-                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.2)'
-                }}
-              >
+              const showRoundDivider = roundNumber > 1 && roundNumber !== lastRound;
+              lastRound = roundNumber;
+
+              return (
+                <React.Fragment key={ev.sequenceNumber || ev.id || idx}>
+                  {showRoundDivider && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        margin: '0.75rem 0',
+                        gap: '0.75rem'
+                      }}
+                    >
+                      <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(245, 158, 11, 0.35)' }} />
+                      <div
+                        style={{
+                          backgroundColor: 'rgba(245, 158, 11, 0.15)',
+                          border: '1px solid rgba(245, 158, 11, 0.4)',
+                          color: '#fbbf24',
+                          padding: '0.25rem 0.75rem',
+                          borderRadius: '12px',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.4rem',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.5px'
+                        }}
+                      >
+                        <span>🔄</span>
+                        <span>Revision Round {roundNumber} Triggered</span>
+                      </div>
+                      <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(245, 158, 11, 0.35)' }} />
+                    </div>
+                  )}
+
+                  <div
+                    style={{
+                      backgroundColor: 'var(--bg-secondary)',
+                      border: `1px solid ${senderRole.color}33`,
+                      borderLeft: `4px solid ${senderRole.color}`,
+                      borderRadius: '8px',
+                      padding: '0.9rem 1.1rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.55rem',
+                      transition: 'box-shadow 0.15s ease',
+                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.2)'
+                    }}
+                  >
                 {/* Message Header Bar */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                   {/* Sender & Recipient Avatars and Badges */}
@@ -605,11 +701,69 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
                     ))}
                   </div>
                 )}
-              </div>
+                </div>
+              </React.Fragment>
             );
-          })
-        )}
-        <div ref={bottomRef} />
+          });
+        })()
+      )}
+
+      {/* Live Active Stage Activity Indicator */}
+      {isLive && activeStageDesc && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.75rem',
+            backgroundColor: 'rgba(30, 41, 59, 0.75)',
+            border: `1px solid ${activeStageDesc.color}55`,
+            borderRadius: '8px',
+            padding: '0.75rem 1rem',
+            marginTop: '0.5rem',
+            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.3)'
+          }}
+        >
+          <span style={{ fontSize: '1.25rem' }}>{activeStageDesc.icon}</span>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: activeStageDesc.color }}>
+              {activeStageDesc.agent}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              {activeStageDesc.text}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                backgroundColor: activeStageDesc.color,
+                animation: 'pulse 1.4s infinite'
+              }}
+            />
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                backgroundColor: activeStageDesc.color,
+                animation: 'pulse 1.4s infinite 0.2s'
+              }}
+            />
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                backgroundColor: activeStageDesc.color,
+                animation: 'pulse 1.4s infinite 0.4s'
+              }}
+            />
+          </div>
+        </div>
+      )}
+      <div ref={bottomRef} />
       </div>
 
       {/* Floating Jump to Bottom Button if user scrolled up */}

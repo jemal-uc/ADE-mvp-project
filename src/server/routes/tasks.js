@@ -17,7 +17,7 @@ async function taskRoutes(fastify, options) {
    */
   fastify.post('/api/tasks', async (req, reply) => {
     const body = req.body || {};
-    const { prompt, task: taskPrompt, workspace, testCmd, roles, timeouts, async = true } = body;
+    const { prompt, task: taskPrompt, workspace, testCmd, roles, timeouts, maxRevisions, async = true } = body;
 
     const actualPrompt = prompt || taskPrompt;
     if (!actualPrompt || typeof actualPrompt !== 'string' || !actualPrompt.trim()) {
@@ -44,13 +44,14 @@ async function taskRoutes(fastify, options) {
         workspace,
         testCmd,
         roles,
-        timeouts
+        timeouts,
+        maxRevisions
       });
 
       if (async) {
         // Kick off in background asynchronously
         setImmediate(() => {
-          engine.executeTask(task.id, { timeouts }).catch(err => {
+          engine.executeTask(task.id, { timeouts, maxRevisions }).catch(err => {
             fastify.log.error(`Background task execution error for ${task.id}: ${err.message}`);
           });
         });
@@ -61,7 +62,7 @@ async function taskRoutes(fastify, options) {
           task
         });
       } else {
-        const completedTask = await engine.executeTask(task.id, { timeouts });
+        const completedTask = await engine.executeTask(task.id, { timeouts, maxRevisions });
         reply.code(200).send({
           success: true,
           taskId: task.id,
@@ -152,11 +153,19 @@ async function taskRoutes(fastify, options) {
 
     try {
       const result = engine.requestHumanReview(id, reason);
+      if (result && result.success === false) {
+        return reply.code(result.statusCode || 409).send({
+          statusCode: result.statusCode || 409,
+          error: 'Conflict',
+          message: result.message
+        });
+      }
       return result;
     } catch (err) {
-      reply.code(400).send({
-        statusCode: 400,
-        error: 'HumanReviewError',
+      const statusCode = err.statusCode || (err.message && err.message.includes('not found') ? 404 : (err.message && (err.message.includes('terminal state') || err.message.includes('Invalid transition')) ? 409 : 400));
+      reply.code(statusCode).send({
+        statusCode,
+        error: statusCode === 404 ? 'Not Found' : statusCode === 409 ? 'Conflict' : 'HumanReviewError',
         message: err.message
       });
     }
@@ -172,11 +181,19 @@ async function taskRoutes(fastify, options) {
 
     try {
       const result = engine.pauseRevisions(id, reason);
+      if (result && result.success === false) {
+        return reply.code(result.statusCode || 409).send({
+          statusCode: result.statusCode || 409,
+          error: 'Conflict',
+          message: result.message
+        });
+      }
       return result;
     } catch (err) {
-      reply.code(400).send({
-        statusCode: 400,
-        error: 'PauseRevisionsError',
+      const statusCode = err.statusCode || (err.message && err.message.includes('not found') ? 404 : (err.message && (err.message.includes('terminal state') || err.message.includes('Invalid transition')) ? 409 : 400));
+      reply.code(statusCode).send({
+        statusCode,
+        error: statusCode === 404 ? 'Not Found' : statusCode === 409 ? 'Conflict' : 'PauseRevisionsError',
         message: err.message
       });
     }

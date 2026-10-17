@@ -25,6 +25,11 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
   const [cancelling, setCancelling] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: 'success' | 'warning' | 'error' | 'info';
+    title: string;
+    message: string;
+  } | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -92,14 +97,23 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
   }, [events, activeTab]);
 
   const handleCancel = async () => {
-    if (!confirm('Are you sure you want to cancel this orchestration task?')) return;
     setCancelling(true);
+    setActionFeedback(null);
     try {
       await cancelTask(taskId, 'Cancelled via Web Dashboard UI.');
       const updated = await fetchTaskDetail(taskId);
       setTask(updated.task);
+      setActionFeedback({
+        type: 'info',
+        title: 'Task Cancelled',
+        message: 'The orchestration task has been cancelled.'
+      });
     } catch (err: any) {
-      alert(`Cancellation failed: ${err.message}`);
+      setActionFeedback({
+        type: 'error',
+        title: 'Cancellation Failed',
+        message: err.message
+      });
     } finally {
       setCancelling(false);
     }
@@ -107,12 +121,30 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
 
   const handlePauseRevisions = async () => {
     setActionLoading(true);
+    setActionFeedback(null);
     try {
       await pauseRevisions(taskId, 'Revisions paused by user via Web Dashboard.');
       const updated = await fetchTaskDetail(taskId);
       setTask(updated.task);
+      setActionFeedback({
+        type: 'success',
+        title: 'Revisions Paused',
+        message: 'Automated revision loop paused by user. No further revision cycles will be scheduled.'
+      });
     } catch (err: any) {
-      alert(`Pause revisions failed: ${err.message}`);
+      if (err.statusCode === 409) {
+        setActionFeedback({
+          type: 'warning',
+          title: 'Action Not Applicable',
+          message: err.message || 'Cannot pause revisions for a task that is already finished or paused.'
+        });
+      } else {
+        setActionFeedback({
+          type: 'error',
+          title: 'Pause Revisions Failed',
+          message: err.message
+        });
+      }
     } finally {
       setActionLoading(false);
     }
@@ -120,12 +152,30 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
 
   const handleRequestReview = async () => {
     setActionLoading(true);
+    setActionFeedback(null);
     try {
       await requestHumanReview(taskId, 'Human review requested by user via Web Dashboard.');
       const updated = await fetchTaskDetail(taskId);
       setTask(updated.task);
+      setActionFeedback({
+        type: 'success',
+        title: 'Human Review Requested',
+        message: 'Task status transitioned to NEEDS_HUMAN_REVIEW. Revisions are paused for human inspection.'
+      });
     } catch (err: any) {
-      alert(`Request review failed: ${err.message}`);
+      if (err.statusCode === 409) {
+        setActionFeedback({
+          type: 'warning',
+          title: 'Action Not Applicable',
+          message: err.message || 'Task is already in a terminal state or awaiting human review.'
+        });
+      } else {
+        setActionFeedback({
+          type: 'error',
+          title: 'Request Human Review Failed',
+          message: err.message
+        });
+      }
     } finally {
       setActionLoading(false);
     }
@@ -220,6 +270,71 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
         </div>
       )}
 
+      {/* Action Feedback Banner (Non-blocking) */}
+      {actionFeedback && (
+        <div
+          style={{
+            backgroundColor:
+              actionFeedback.type === 'success'
+                ? 'rgba(16, 185, 129, 0.15)'
+                : actionFeedback.type === 'warning'
+                ? 'rgba(245, 158, 11, 0.15)'
+                : actionFeedback.type === 'info'
+                ? 'rgba(56, 189, 248, 0.15)'
+                : 'rgba(239, 68, 68, 0.15)',
+            border: `1px solid ${
+              actionFeedback.type === 'success'
+                ? '#10b981'
+                : actionFeedback.type === 'warning'
+                ? '#f59e0b'
+                : actionFeedback.type === 'info'
+                ? '#38bdf8'
+                : '#ef4444'
+            }`,
+            color:
+              actionFeedback.type === 'success'
+                ? '#34d399'
+                : actionFeedback.type === 'warning'
+                ? '#fbbf24'
+                : actionFeedback.type === 'info'
+                ? '#38bdf8'
+                : '#f87171',
+            padding: '0.85rem 1.15rem',
+            borderRadius: '8px',
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.25)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span style={{ fontSize: '1.1rem' }}>
+              {actionFeedback.type === 'success' ? '✅' : actionFeedback.type === 'warning' ? '⚠️' : actionFeedback.type === 'info' ? 'ℹ️' : '❌'}
+            </span>
+            <div>
+              <strong>{actionFeedback.title}:</strong> {actionFeedback.message}
+            </div>
+          </div>
+          <button
+            onClick={() => setActionFeedback(null)}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'inherit',
+              cursor: 'pointer',
+              fontWeight: 700,
+              fontSize: '1rem',
+              padding: '0.2rem 0.5rem'
+            }}
+            title="Dismiss notification"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Stepper Progress Bar */}
       <div className="stepper-container">
         {STEPS.map((step, idx) => {
@@ -279,21 +394,26 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
       </div>
 
       {/* Detail Tabs */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem' }}>
-        <button
-          className={`btn ${activeTab === 'stream' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setActiveTab('stream')}
-        >
-          Live Stream & Logs ({events.length})
-        </button>
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem', flexWrap: 'wrap' }}>
         <button
           className={`btn ${activeTab === 'feed' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => {
             setActiveTab('feed');
             fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {});
           }}
+          style={{
+            fontWeight: 700,
+            boxShadow: activeTab === 'feed' ? '0 0 10px rgba(59, 130, 246, 0.4)' : undefined,
+            border: activeTab === 'feed' ? '1px solid var(--accent-blue)' : undefined
+          }}
         >
-          Inter-Agent Feed ({interAgentEvents.length})
+          💬 Agent Chat (Collaboration Room) {interAgentEvents.length > 0 ? `(${interAgentEvents.length})` : ''}
+        </button>
+        <button
+          className={`btn ${activeTab === 'stream' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('stream')}
+        >
+          Live Stream & Logs ({events.length})
         </button>
         <button
           className={`btn ${activeTab === 'plan' ? 'btn-primary' : 'btn-secondary'}`}
@@ -360,6 +480,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           taskId={taskId}
           events={interAgentEvents}
           isLive={!isTerminal}
+          currentStage={task?.status}
           onRefresh={() => fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {})}
         />
       )}
