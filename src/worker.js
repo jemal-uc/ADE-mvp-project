@@ -153,6 +153,11 @@ async function executeWorkerTask(taskPlan, workspacePath, validatedTargetFile, o
   args.push('--dangerously-skip-permissions');
   args.push('--sandbox');
 
+  // Support native conversation continuation if session ID provided
+  if (options.conversationId || options.sessionId) {
+    args.push('--conversation', options.conversationId || options.sessionId);
+  }
+
   // Pass prompt via -p argument (bounded by context-builder budgets to prevent ENAMETOOLONG)
   args.push('-p', workerPrompt);
 
@@ -160,7 +165,19 @@ async function executeWorkerTask(taskPlan, workspacePath, validatedTargetFile, o
     AGY_EXE,
     args,
     workspacePath,
-    { timeoutMs, onSpawn: options.onSpawn }
+    {
+      timeoutMs,
+      hardDeadlineMs: options.hardDeadlineMs || timeoutMs,
+      softDeadlineMs: options.softDeadlineMs,
+      noProgressTimeoutMs: options.noProgressTimeoutMs,
+      softExtensionMs: options.softExtensionMs,
+      maxSoftExtensions: options.maxSoftExtensions,
+      watchPath: validatedTargetFile || workspacePath,
+      onSpawn: options.onSpawn,
+      onProgress: options.onProgress,
+      onSoftDeadline: options.onSoftDeadline,
+      onDeadlineExtended: options.onDeadlineExtended
+    }
   );
 
   const classification = result.classification || (

@@ -5,10 +5,20 @@
 const fs = require('fs');
 const path = require('path');
 const { engine } = require('../../engine');
-const { getTaskEvents, getTask, getConversationMessages } = require('../../db');
+const {
+  getTaskEvents,
+  getTask,
+  getConversationMessages,
+  listExecutionAttempts,
+  getLatestExecutionAttempt,
+  listTaskCheckpoints,
+  getLatestTaskCheckpoint
+} = require('../../db');
 const { isTerminalState } = require('../../state-machine');
 const { getInterAgentEvents, eventBus } = require('../../events');
 const { getArtifact, listTaskArtifacts } = require('../../artifacts');
+const { defaultResumeEligibilityEvaluator } = require('../../resume-evaluator');
+const { defaultResumeCoordinator } = require('../../resume-coordinator');
 
 async function taskRoutes(fastify, options) {
   /**
@@ -453,6 +463,204 @@ async function taskRoutes(fastify, options) {
         message: err.message
       });
     }
+  });
+
+  /**
+   * GET /api/tasks/:id/attempts
+   * Lists all execution attempts for a task.
+   */
+  fastify.get('/api/tasks/:id/attempts', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const attempts = listExecutionAttempts(id);
+    return {
+      taskId: id,
+      count: attempts.length,
+      attempts
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/attempts/latest
+   * Retrieves the most recent execution attempt for a task.
+   */
+  fastify.get('/api/tasks/:id/attempts/latest', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const latestAttempt = getLatestExecutionAttempt(id);
+    return {
+      taskId: id,
+      attempt: latestAttempt
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/checkpoints
+   * Lists all execution checkpoints persisted for a task.
+   */
+  fastify.get('/api/tasks/:id/checkpoints', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const checkpoints = listTaskCheckpoints(id);
+    return {
+      taskId: id,
+      count: checkpoints.length,
+      checkpoints
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/checkpoints/latest
+   * Retrieves the latest execution checkpoint for a task.
+   */
+  fastify.get('/api/tasks/:id/checkpoints/latest', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const latestCheckpoint = getLatestTaskCheckpoint(id);
+    return {
+      taskId: id,
+      checkpoint: latestCheckpoint
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/resume-eligibility
+   * Evaluates 13-point resume eligibility criteria for a task.
+   */
+  fastify.get('/api/tasks/:id/resume-eligibility', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    const evaluation = defaultResumeEligibilityEvaluator.evaluate(task);
+    return {
+      taskId: id,
+      evaluation
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/resume/preview
+   * Phase 1: Previews a resume operation and generates a single-use confirmation token.
+   */
+  fastify.post('/api/tasks/:id/resume/preview', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    try {
+      const preview = await defaultResumeCoordinator.previewResume(id, req.body || {});
+      return preview;
+    } catch (err) {
+      reply.code(err.statusCode || 400).send({
+        statusCode: err.statusCode || 400,
+        error: err.code || 'ResumePreviewError',
+        message: err.message,
+        details: err.details || null
+      });
+    }
+  });
+
+  /**
+   * POST /api/tasks/:id/resume/confirm
+   * Phase 2: Verifies single-use token and dispatches the resumed execution attempt.
+   */
+  fastify.post('/api/tasks/:id/resume/confirm', async (req, reply) => {
+    const { id } = req.params;
+    const { token, async = true, force = false } = req.body || {};
+
+    if (!token || typeof token !== 'string') {
+      reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Field "token" is required for resume confirmation.'
+      });
+      return;
+    }
+
+    try {
+      const result = await defaultResumeCoordinator.confirmResume(id, token, { async, force });
+      return result;
+    } catch (err) {
+      reply.code(err.statusCode || 400).send({
+        statusCode: err.statusCode || 400,
+        error: err.code || 'ResumeConfirmationError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
+   * POST /api/tasks/:id/resume/cancel
+   * Cancels a pending resume operation.
+   */
+  fastify.post('/api/tasks/:id/resume/cancel', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    return {
+      success: true,
+      taskId: id,
+      message: 'Resume preview cancelled.'
+    };
   });
 }
 

@@ -4,6 +4,7 @@
  * Windows process tree termination, timeout guards, and secret redaction.
  */
 
+const fs = require('fs');
 const { spawn, execSync } = require('child_process');
 const { redactSecrets } = require('./security');
 
@@ -94,30 +95,111 @@ function runProcess(exe, args, cwd, options = {}) {
       }
     }
 
+    let currentDeadlineMs = options.hardDeadlineMs || options.timeoutMs || 60000;
+    const softDeadlineMs = options.softDeadlineMs || Math.round(currentDeadlineMs * 0.8);
+    const noProgressTimeoutMs = options.noProgressTimeoutMs || null;
+    const softExtensionMs = options.softExtensionMs || 60000;
+    const maxSoftExtensions = options.maxSoftExtensions !== undefined ? options.maxSoftExtensions : 0;
+    const watchPath = options.watchPath || null;
+
+    let extensionsUsed = 0;
+    let lastActivityTime = Date.now();
+    let softDeadlineReported = false;
+    let lastKnownMtime = 0;
+
+    if (watchPath && fs.existsSync(watchPath)) {
+      try {
+        lastKnownMtime = fs.statSync(watchPath).mtimeMs;
+      } catch {}
+    }
+
     proc.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
+      lastActivityTime = Date.now();
+      if (typeof options.onProgress === 'function') {
+        try { options.onProgress({ type: 'OUTPUT', stream: 'stdout', length: chunk.length }); } catch {}
+      }
     });
 
     proc.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
+      lastActivityTime = Date.now();
+      if (typeof options.onProgress === 'function') {
+        try { options.onProgress({ type: 'OUTPUT', stream: 'stderr', length: chunk.length }); } catch {}
+      }
     });
 
-    const timer = setTimeout(() => {
-      if (procEnded) return;
-      timedOut = true;
-
+    function killProcessTree() {
       try {
         if (process.platform === 'win32' && proc.pid) {
-          // Force terminate entire process tree on Windows to eliminate orphaned worker processes
           execSync(`taskkill /pid ${proc.pid} /T /F`, { stdio: 'ignore' });
         } else if (proc.pid) {
           proc.kill('SIGTERM');
         }
       } catch {
-        // Fallback kill
         try { proc.kill(); } catch {}
       }
-    }, timeoutMs);
+    }
+
+    const watchdogInterval = setInterval(() => {
+      if (procEnded) {
+        clearInterval(watchdogInterval);
+        return;
+      }
+
+      const elapsed = Date.now() - startTime;
+      const inactiveMs = Date.now() - lastActivityTime;
+
+      // Check filesystem progress in watched directory/file
+      if (watchPath && fs.existsSync(watchPath)) {
+        try {
+          const currentMtime = fs.statSync(watchPath).mtimeMs;
+          if (currentMtime > lastKnownMtime) {
+            lastKnownMtime = currentMtime;
+            lastActivityTime = Date.now();
+            if (typeof options.onProgress === 'function') {
+              try { options.onProgress({ type: 'FILE_MODIFIED', path: watchPath }); } catch {}
+            }
+          }
+        } catch {}
+      }
+
+      // Check stall / no-progress timeout
+      if (noProgressTimeoutMs && inactiveMs >= noProgressTimeoutMs) {
+        timedOut = true;
+        clearInterval(watchdogInterval);
+        killProcessTree();
+        return;
+      }
+
+      // Check soft deadline approaching
+      if (!softDeadlineReported && elapsed >= softDeadlineMs) {
+        softDeadlineReported = true;
+        if (typeof options.onSoftDeadline === 'function') {
+          try { options.onSoftDeadline({ elapsedMs: elapsed, deadlineMs: currentDeadlineMs, extensionsUsed }); } catch {}
+        }
+      }
+
+      // Check deadline reached
+      if (elapsed >= currentDeadlineMs) {
+        // Can we extend soft deadline due to recent progress?
+        const hasRecentProgress = inactiveMs < 45000;
+        if (hasRecentProgress && extensionsUsed < maxSoftExtensions) {
+          extensionsUsed++;
+          currentDeadlineMs += softExtensionMs;
+          softDeadlineReported = false;
+          if (typeof options.onDeadlineExtended === 'function') {
+            try { options.onDeadlineExtended({ newDeadlineMs: currentDeadlineMs, extensionsUsed, maxExtensions: maxSoftExtensions }); } catch {}
+          }
+          return;
+        }
+
+        // Hard timeout reached
+        timedOut = true;
+        clearInterval(watchdogInterval);
+        killProcessTree();
+      }
+    }, 1000);
 
     function classifyExecution(code, out, err, isTimeout) {
       if (isTimeout) return 'TIMEOUT';
@@ -163,7 +245,7 @@ function runProcess(exe, args, cwd, options = {}) {
     proc.on('close', (code) => {
       if (procEnded) return;
       procEnded = true;
-      clearTimeout(timer);
+      clearInterval(watchdogInterval);
 
       const durationMs = Date.now() - startTime;
       const cleanOut = redactSecrets(stdout.trim());
@@ -177,14 +259,15 @@ function runProcess(exe, args, cwd, options = {}) {
         durationMs,
         timedOut,
         classification,
-        pid: proc.pid
+        pid: proc.pid,
+        extensionsUsed
       });
     });
 
     proc.on('error', (err) => {
       if (procEnded) return;
       procEnded = true;
-      clearTimeout(timer);
+      clearInterval(watchdogInterval);
 
       const durationMs = Date.now() - startTime;
       const cleanOut = redactSecrets(stdout.trim());
@@ -198,7 +281,8 @@ function runProcess(exe, args, cwd, options = {}) {
         durationMs,
         timedOut,
         classification,
-        pid: proc.pid
+        pid: proc.pid,
+        extensionsUsed
       });
     });
   });

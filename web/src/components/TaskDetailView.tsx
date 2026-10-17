@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { TaskRecord, InterAgentEvent } from '../api';
+import type { TaskRecord, InterAgentEvent, ExecutionAttemptRecord, TaskCheckpointRecord, ResumePreviewResult } from '../api';
 import {
   fetchTaskDetail,
   cancelTask,
@@ -7,7 +7,12 @@ import {
   fetchInterAgentEvents,
   fetchTaskContinuations,
   requestHumanReview,
-  pauseRevisions
+  pauseRevisions,
+  fetchTaskAttempts,
+  fetchTaskCheckpoints,
+  previewResume,
+  confirmResume,
+  cancelResume
 } from '../api';
 import { InterAgentConversationView } from './InterAgentConversationView';
 import { ExecutionStatusPanel } from './ExecutionStatusPanel';
@@ -26,9 +31,14 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
   const [events, setEvents] = useState<any[]>([]);
   const [interAgentEvents, setInterAgentEvents] = useState<InterAgentEvent[]>([]);
   const [continuations, setContinuations] = useState<any[]>([]);
-  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw' | 'evidence' | 'intel' | 'artifacts'>('feed');
+  const [attempts, setAttempts] = useState<ExecutionAttemptRecord[]>([]);
+  const [checkpoints, setCheckpoints] = useState<TaskCheckpointRecord[]>([]);
+  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw' | 'evidence' | 'intel' | 'artifacts' | 'attempts'>('feed');
   const [cancelling, setCancelling] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [resumeLoading, setResumeLoading] = useState(false);
+  const [showResumeModal, setShowResumeModal] = useState(false);
+  const [resumePreview, setResumePreview] = useState<ResumePreviewResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{
     type: 'success' | 'warning' | 'error' | 'info';
@@ -54,6 +64,14 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
 
     fetchTaskContinuations(taskId)
       .then((res) => setContinuations(res.continuations || []))
+      .catch(() => {});
+
+    fetchTaskAttempts(taskId)
+      .then((res) => setAttempts(res.attempts || []))
+      .catch(() => {});
+
+    fetchTaskCheckpoints(taskId)
+      .then((res) => setCheckpoints(res.checkpoints || []))
       .catch(() => {});
 
     // Connect SSE live stream
@@ -190,6 +208,60 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
     }
   };
 
+  const handleOpenResume = async () => {
+    setResumeLoading(true);
+    setActionFeedback(null);
+    try {
+      const preview = await previewResume(taskId);
+      setResumePreview(preview);
+      setShowResumeModal(true);
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Resume Preview Failed',
+        message: err.message || 'Task cannot be resumed.'
+      });
+    } finally {
+      setResumeLoading(false);
+    }
+  };
+
+  const handleConfirmResume = async () => {
+    if (!resumePreview || resumeLoading) return;
+    setResumeLoading(true);
+    setActionFeedback(null);
+    try {
+      const res = await confirmResume(taskId, resumePreview.confirmationToken, { async: true });
+      setShowResumeModal(false);
+      setResumePreview(null);
+      setActionFeedback({
+        type: 'success',
+        title: 'Task Resumed Successfully',
+        message: `Attempt ${res.attemptNumber} launched with adaptive execution budget.`
+      });
+      const updated = await fetchTaskDetail(taskId);
+      setTask(updated.task);
+      fetchTaskAttempts(taskId).then((r) => setAttempts(r.attempts || [])).catch(() => {});
+      fetchTaskCheckpoints(taskId).then((r) => setCheckpoints(r.checkpoints || [])).catch(() => {});
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Resume Confirmation Failed',
+        message: err.message || 'Failed to confirm task resume.'
+      });
+    } finally {
+      setResumeLoading(false);
+    }
+  };
+
+  const handleCancelResume = async () => {
+    try {
+      await cancelResume(taskId);
+    } catch {}
+    setShowResumeModal(false);
+    setResumePreview(null);
+  };
+
   const isTerminal = task
     ? ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'BLOCKED', 'INTERRUPTED', 'NEEDS_HUMAN_REVIEW'].includes(task.status)
     : false;
@@ -271,6 +343,23 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
                 {cancelling ? 'Cancelling...' : '⏹ Cancel Task'}
               </button>
             </>
+          )}
+          {(task?.status === 'TIMED_OUT' || task?.resumeEligibility === 'RESUME_AVAILABLE') && (
+            <button
+              className="btn btn-primary"
+              onClick={handleOpenResume}
+              disabled={resumeLoading}
+              style={{
+                fontSize: '0.82rem',
+                backgroundColor: '#ea580c',
+                borderColor: '#c2410c',
+                color: '#fff',
+                fontWeight: 700,
+                boxShadow: '0 0 10px rgba(234, 88, 12, 0.4)'
+              }}
+            >
+              {resumeLoading ? 'Evaluating...' : '⚡ Resume Task'}
+            </button>
           )}
           <button className="btn btn-secondary" onClick={() => fetchTaskDetail(taskId).then((r) => setTask(r.task))} style={{ fontSize: '0.82rem' }}>
             ↻ Refresh
@@ -543,6 +632,20 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
           onClick={() => setActiveTab('artifacts')}
         >
           Artifacts & Deliverables {task?.artifactManifest ? `(${task.artifactManifest.summary?.totalArtifacts})` : ''}
+        </button>
+        <button
+          className={`btn ${activeTab === 'attempts' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => {
+            setActiveTab('attempts');
+            fetchTaskAttempts(taskId).then((res) => setAttempts(res.attempts || [])).catch(() => {});
+            fetchTaskCheckpoints(taskId).then((res) => setCheckpoints(res.checkpoints || [])).catch(() => {});
+          }}
+          style={{
+            fontWeight: attempts.length > 1 ? 700 : undefined,
+            borderColor: attempts.length > 1 ? '#ea580c' : undefined
+          }}
+        >
+          Attempts & Checkpoints ({attempts.length || 1})
         </button>
         <button
           className={`btn ${activeTab === 'raw' ? 'btn-primary' : 'btn-secondary'}`}
@@ -1079,6 +1182,275 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
               No artifact manifest available for this task.
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === 'attempts' && (
+        <div className="card">
+          <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>Execution Attempts & Durable Checkpoints (Phase 10.11)</span>
+            <button
+              className="btn btn-secondary"
+              onClick={() => {
+                fetchTaskAttempts(taskId).then((res) => setAttempts(res.attempts || [])).catch(() => {});
+                fetchTaskCheckpoints(taskId).then((res) => setCheckpoints(res.checkpoints || [])).catch(() => {});
+              }}
+              style={{ fontSize: '0.78rem', padding: '0.2rem 0.5rem' }}
+            >
+              ↻ Refresh Attempts
+            </button>
+          </div>
+
+          <div style={{ marginBottom: '1.5rem' }}>
+            <h3 style={{ fontSize: '1rem', color: '#fff', marginBottom: '0.75rem' }}>Durable Execution Attempts ({attempts.length})</h3>
+            {attempts.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)', padding: '1rem', textAlign: 'center' }}>
+                No execution attempts recorded yet.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.5rem' }}>Attempt #</th>
+                      <th style={{ padding: '0.5rem' }}>Status</th>
+                      <th style={{ padding: '0.5rem' }}>Stage</th>
+                      <th style={{ padding: '0.5rem' }}>Agent / Provider</th>
+                      <th style={{ padding: '0.5rem' }}>Duration</th>
+                      <th style={{ padding: '0.5rem' }}>Deadlines (Soft / Hard)</th>
+                      <th style={{ padding: '0.5rem' }}>Timeout / Diagnostics</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attempts.map((att) => (
+                      <tr key={att.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '0.6rem 0.5rem', fontWeight: 700, color: '#fff' }}>
+                          Attempt {att.attemptNumber}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          <span
+                            className="badge"
+                            style={{
+                              backgroundColor:
+                                att.status === 'COMPLETED'
+                                  ? 'rgba(16, 185, 129, 0.2)'
+                                  : att.status === 'TIMED_OUT'
+                                  ? 'rgba(249, 115, 22, 0.2)'
+                                  : att.status === 'RUNNING' || att.status === 'RESUMING'
+                                  ? 'rgba(56, 189, 248, 0.2)'
+                                  : 'rgba(239, 68, 68, 0.2)',
+                              color:
+                                att.status === 'COMPLETED'
+                                  ? '#34d399'
+                                  : att.status === 'TIMED_OUT'
+                                  ? '#fb923c'
+                                  : att.status === 'RUNNING' || att.status === 'RESUMING'
+                                  ? '#38bdf8'
+                                  : '#f87171'
+                            }}
+                          >
+                            {att.status}
+                          </span>
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#cbd5e1' }}>{att.stage}</td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: 'var(--text-muted)' }}>{att.provider || att.agentId || '—'}</td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#cbd5e1' }}>
+                          {att.durationMs ? `${(att.durationMs / 1000).toFixed(1)}s` : '—'}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: 'var(--text-muted)' }}>
+                          {att.softDeadlineMs ? `${Math.round(att.softDeadlineMs / 1000)}s` : '—'} /{' '}
+                          {att.hardDeadlineMs ? `${Math.round(att.hardDeadlineMs / 1000)}s` : '—'}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#fca5a5', maxWidth: '300px', wordBreak: 'break-word' }}>
+                          {att.timeoutReason || (att.diagnostics?.remediation ? att.diagnostics.remediation : '—')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 style={{ fontSize: '1rem', color: '#fff', marginBottom: '0.75rem' }}>Durable Execution Checkpoints ({checkpoints.length})</h3>
+            {checkpoints.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)', padding: '1rem', textAlign: 'center' }}>
+                No execution checkpoints saved yet.
+              </div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.5rem' }}>Checkpoint ID</th>
+                      <th style={{ padding: '0.5rem' }}>Type</th>
+                      <th style={{ padding: '0.5rem' }}>Stage</th>
+                      <th style={{ padding: '0.5rem' }}>Timestamp</th>
+                      <th style={{ padding: '0.5rem' }}>Milestone</th>
+                      <th style={{ padding: '0.5rem' }}>Preserved Files</th>
+                      <th style={{ padding: '0.5rem' }}>Pending Criteria</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {checkpoints.map((chk) => (
+                      <tr key={chk.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '0.6rem 0.5rem', fontFamily: 'monospace', color: 'var(--accent-cyan)' }}>
+                          {chk.id}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
+                            {chk.checkpointType}
+                          </span>
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#cbd5e1' }}>{chk.stage}</td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: 'var(--text-muted)' }}>
+                          {new Date(chk.timestamp).toLocaleTimeString()}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#fff' }}>{chk.lastMilestone || '—'}</td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#38bdf8' }}>
+                          {chk.workspaceSnapshot?.fileCount ? `${chk.workspaceSnapshot.fileCount} files` : '0 files'}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#f59e0b' }}>
+                          {chk.pendingCriteria?.length ? `${chk.pendingCriteria.length} remaining` : '0'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Two-Phase Task Resume Confirmation Modal */}
+      {showResumeModal && resumePreview && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem'
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: '10px',
+              padding: '1.5rem',
+              maxWidth: '680px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                ⚡ Resume Task Execution
+              </h2>
+              <button
+                onClick={handleCancelResume}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '1.2rem' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+              {resumePreview.instructions}
+            </p>
+
+            {/* Preserved Deliverables */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                📁 Preserved Deliverables ({resumePreview.preservedDeliverables.length} files intact on disk)
+              </div>
+              {resumePreview.preservedDeliverables.length === 0 ? (
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                  No existing files modified on disk. Resumed attempt will start worker implementation from clean contract.
+                </div>
+              ) : (
+                <ul style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.82rem', color: '#38bdf8' }}>
+                  {resumePreview.preservedDeliverables.map((f, i) => (
+                    <li key={i}>
+                      <code>{f.path}</code> ({f.size} bytes)
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Adaptive Execution Budget */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.5rem' }}>
+                ⏱ Adaptive Execution Budget
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem', fontSize: '0.82rem' }}>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Workload Category:</span>{' '}
+                  <strong style={{ color: '#fff', textTransform: 'uppercase' }}>{resumePreview.budget.category}</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Worker Timeout:</span>{' '}
+                  <strong style={{ color: '#34d399' }}>{Math.round(resumePreview.budget.workerTimeoutMs / 1000)}s ({Math.round(resumePreview.budget.workerTimeoutMs / 60000)}m)</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Soft Deadline:</span>{' '}
+                  <strong style={{ color: '#fbbf24' }}>{Math.round(resumePreview.budget.workerSoftDeadlineMs / 1000)}s</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Max Extensions:</span>{' '}
+                  <strong style={{ color: '#38bdf8' }}>{resumePreview.budget.maxSoftExtensions} (+{Math.round(resumePreview.budget.softExtensionMs / 1000)}s each)</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Remaining Acceptance Criteria */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1.25rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                🎯 Acceptance Criteria to Complete ({resumePreview.pendingCriteria.length})
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.82rem', color: '#cbd5e1' }}>
+                {resumePreview.pendingCriteria.map((c, i) => (
+                  <li key={i}>{typeof c === 'string' ? c : (c.description || JSON.stringify(c))}</li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={handleCancelResume}
+                disabled={resumeLoading}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleConfirmResume}
+                disabled={resumeLoading}
+                style={{
+                  backgroundColor: '#ea580c',
+                  borderColor: '#c2410c',
+                  color: '#fff',
+                  fontWeight: 700
+                }}
+              >
+                {resumeLoading ? 'Launching Resumed Worker...' : 'Confirm & Launch Resumed Attempt'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

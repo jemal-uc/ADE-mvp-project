@@ -209,10 +209,56 @@ function getDb(dbPath = null) {
       id TEXT PRIMARY KEY,
       task_id TEXT NOT NULL,
       execution_id TEXT,
+      attempt_id TEXT,
+      checkpoint_type TEXT NOT NULL DEFAULT 'STAGE_BOUNDARY',
+      stage TEXT NOT NULL DEFAULT 'IMPLEMENTING',
       project_root TEXT NOT NULL,
+      workspace_root TEXT,
+      intent_hash TEXT,
       contract_hash TEXT,
       workspace_snapshot_json TEXT NOT NULL,
+      artifacts_json TEXT,
+      last_milestone TEXT,
+      pending_criteria_json TEXT,
+      verified_output TEXT,
+      resume_strategy TEXT NOT NULL DEFAULT 'CHECKPOINT',
+      resume_eligibility TEXT NOT NULL DEFAULT 'RESUME_AVAILABLE',
+      eligibility_reasons_json TEXT,
       evidence_reference TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS execution_attempts (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      attempt_number INTEGER NOT NULL DEFAULT 1,
+      parent_attempt_id TEXT,
+      status TEXT NOT NULL DEFAULT 'CREATED',
+      stage TEXT NOT NULL DEFAULT 'PLANNING',
+      agent_id TEXT,
+      provider TEXT,
+      session_id TEXT,
+      started_at TEXT NOT NULL,
+      completed_at TEXT,
+      duration_ms INTEGER DEFAULT 0,
+      soft_deadline_ms INTEGER,
+      hard_deadline_ms INTEGER,
+      timeout_reason TEXT,
+      diagnostics_json TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS resume_confirmation_tokens (
+      token TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      checkpoint_id TEXT NOT NULL,
+      project_root TEXT NOT NULL,
+      budget_policy_json TEXT,
+      expires_at TEXT NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     );
@@ -232,6 +278,8 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_task_continuations_parent ON task_continuations(parent_task_id);
     CREATE INDEX IF NOT EXISTS idx_task_continuations_token ON task_continuations(confirmation_token);
     CREATE INDEX IF NOT EXISTS idx_task_checkpoints_task ON task_checkpoints(task_id);
+    CREATE INDEX IF NOT EXISTS idx_execution_attempts_task ON execution_attempts(task_id, attempt_number);
+    CREATE INDEX IF NOT EXISTS idx_resume_tokens_task ON resume_confirmation_tokens(task_id);
   `);
 
     // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4 / 10.9.1 / 10.10)
@@ -367,6 +415,92 @@ function getDb(dbPath = null) {
     if (!taskCols.includes('continuation_id')) {
       db.exec("ALTER TABLE tasks ADD COLUMN continuation_id TEXT");
     }
+    if (!taskCols.includes('current_attempt_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN current_attempt_id TEXT");
+    }
+    if (!taskCols.includes('latest_checkpoint_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN latest_checkpoint_id TEXT");
+    }
+    if (!taskCols.includes('resume_eligibility')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN resume_eligibility TEXT");
+    }
+
+    const chkCols = db.prepare('PRAGMA table_info(task_checkpoints)').all().map(c => c.name);
+    if (!chkCols.includes('attempt_id')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN attempt_id TEXT");
+    }
+    if (!chkCols.includes('checkpoint_type')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN checkpoint_type TEXT DEFAULT 'STAGE_BOUNDARY'");
+    }
+    if (!chkCols.includes('stage')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN stage TEXT");
+    }
+    if (!chkCols.includes('intent_hash')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN intent_hash TEXT");
+    }
+    if (!chkCols.includes('workspace_root')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN workspace_root TEXT");
+    }
+    if (!chkCols.includes('artifacts_json')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN artifacts_json TEXT");
+    }
+    if (!chkCols.includes('last_milestone')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN last_milestone TEXT");
+    }
+    if (!chkCols.includes('pending_criteria_json')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN pending_criteria_json TEXT");
+    }
+    if (!chkCols.includes('verified_output')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN verified_output TEXT");
+    }
+    if (!chkCols.includes('resume_strategy')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN resume_strategy TEXT DEFAULT 'CHECKPOINT'");
+    }
+    if (!chkCols.includes('resume_eligibility')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN resume_eligibility TEXT DEFAULT 'RESUME_AVAILABLE'");
+    }
+    if (!chkCols.includes('eligibility_reasons_json')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN eligibility_reasons_json TEXT");
+    }
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS execution_attempts (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        attempt_number INTEGER NOT NULL DEFAULT 1,
+        parent_attempt_id TEXT,
+        status TEXT NOT NULL DEFAULT 'CREATED',
+        stage TEXT NOT NULL DEFAULT 'PLANNING',
+        agent_id TEXT,
+        provider TEXT,
+        session_id TEXT,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        duration_ms INTEGER DEFAULT 0,
+        soft_deadline_ms INTEGER,
+        hard_deadline_ms INTEGER,
+        timeout_reason TEXT,
+        diagnostics_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS resume_confirmation_tokens (
+        token TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        checkpoint_id TEXT NOT NULL,
+        project_root TEXT NOT NULL,
+        budget_policy_json TEXT,
+        expires_at TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_execution_attempts_task ON execution_attempts(task_id, attempt_number);
+      CREATE INDEX IF NOT EXISTS idx_resume_tokens_task ON resume_confirmation_tokens(task_id);
+    `);
 
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
     if (!eventCols.includes('schema_version')) {
@@ -546,9 +680,10 @@ function upsertTask(task, db = null) {
         test_results_json, review_json, error_json, log_path,
         contract_json, scope_json, revision_count, max_revisions, analyst_verification_json,
         project_intelligence_json, evidence_manifest_json, artifact_manifest_json, validation_summary_json,
-        user_intent_json, project_roots_json, human_disposition, parent_task_id, continuation_id
+        user_intent_json, project_roots_json, human_disposition, parent_task_id, continuation_id,
+        current_attempt_id, latest_checkpoint_id, resume_eligibility
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
@@ -581,7 +716,10 @@ function upsertTask(task, db = null) {
       task.projectRoots ? JSON.stringify(task.projectRoots) : null,
       task.humanDisposition ?? null,
       task.parentTaskId ?? null,
-      task.continuationId ?? null
+      task.continuationId ?? null,
+      task.currentAttemptId ?? null,
+      task.latestCheckpointId ?? null,
+      task.resumeEligibility ?? null
     );
   } else {
     const update = activeDb.prepare(`
@@ -610,7 +748,10 @@ function upsertTask(task, db = null) {
         project_roots_json = COALESCE(?, project_roots_json),
         human_disposition = COALESCE(?, human_disposition),
         parent_task_id = COALESCE(?, parent_task_id),
-        continuation_id = COALESCE(?, continuation_id)
+        continuation_id = COALESCE(?, continuation_id),
+        current_attempt_id = COALESCE(?, current_attempt_id),
+        latest_checkpoint_id = COALESCE(?, latest_checkpoint_id),
+        resume_eligibility = COALESCE(?, resume_eligibility)
       WHERE id = ?
     `);
     update.run(
@@ -639,6 +780,9 @@ function upsertTask(task, db = null) {
       task.humanDisposition !== undefined ? task.humanDisposition : null,
       task.parentTaskId !== undefined ? task.parentTaskId : null,
       task.continuationId !== undefined ? task.continuationId : null,
+      task.currentAttemptId !== undefined ? task.currentAttemptId : null,
+      task.latestCheckpointId !== undefined ? task.latestCheckpointId : null,
+      task.resumeEligibility !== undefined ? task.resumeEligibility : null,
       task.id
     );
   }
@@ -684,7 +828,10 @@ function getTask(id, db = null) {
     projectRoots: row.project_roots_json ? JSON.parse(row.project_roots_json) : null,
     humanDisposition: row.human_disposition || null,
     parentTaskId: row.parent_task_id || null,
-    continuationId: row.continuation_id || null
+    continuationId: row.continuation_id || null,
+    currentAttemptId: row.current_attempt_id || null,
+    latestCheckpointId: row.latest_checkpoint_id || null,
+    resumeEligibility: row.resume_eligibility || null
   };
 }
 
@@ -2006,49 +2153,87 @@ function createTaskCheckpoint(params, db = null) {
   const {
     id = null,
     taskId,
+    attemptId = null,
     executionId = null,
+    checkpointType = 'STAGE_BOUNDARY',
+    stage = 'IMPLEMENTING',
     projectRoot,
+    workspaceRoot = null,
+    intentHash = null,
     contractHash = null,
     workspaceSnapshot,
+    artifacts = [],
+    lastMilestone = null,
+    pendingCriteria = [],
+    verifiedOutput = null,
+    resumeStrategy = 'CHECKPOINT',
+    resumeEligibility = 'RESUME_AVAILABLE',
+    eligibilityReasons = [],
     evidenceReference = null
   } = params;
 
   const chkId = id || `CHK-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = new Date().toISOString();
 
-  activeDb.prepare(`
-    INSERT INTO task_checkpoints (
-      id, task_id, execution_id, project_root, contract_hash,
-      workspace_snapshot_json, evidence_reference, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    chkId,
-    taskId,
-    executionId,
-    projectRoot,
-    contractHash,
-    JSON.stringify(workspaceSnapshot || {}),
-    evidenceReference,
-    now
-  );
+  activeDb.exec('BEGIN IMMEDIATE');
+  try {
+    activeDb.prepare(`
+      INSERT INTO task_checkpoints (
+        id, task_id, execution_id, attempt_id, checkpoint_type, stage,
+        project_root, workspace_root, intent_hash, contract_hash,
+        workspace_snapshot_json, artifacts_json, last_milestone,
+        pending_criteria_json, verified_output, resume_strategy,
+        resume_eligibility, eligibility_reasons_json, evidence_reference, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      chkId,
+      taskId,
+      executionId || attemptId,
+      attemptId,
+      checkpointType,
+      stage,
+      projectRoot,
+      workspaceRoot,
+      intentHash,
+      contractHash,
+      JSON.stringify(workspaceSnapshot || {}),
+      JSON.stringify(artifacts || []),
+      lastMilestone,
+      JSON.stringify(pendingCriteria || []),
+      verifiedOutput,
+      resumeStrategy,
+      resumeEligibility,
+      JSON.stringify(eligibilityReasons || []),
+      evidenceReference,
+      now
+    );
 
-  return {
-    id: chkId,
-    taskId,
-    executionId,
-    projectRoot,
-    contractHash,
-    workspaceSnapshot,
-    evidenceReference,
-    createdAt: now
-  };
+    activeDb.prepare(`
+      UPDATE tasks SET
+        latest_checkpoint_id = ?,
+        resume_eligibility = ?,
+        updated_at = ?
+      WHERE id = ?
+    `).run(chkId, resumeEligibility, now, taskId);
+
+    activeDb.exec('COMMIT');
+  } catch (err) {
+    try { activeDb.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
+
+  return getTaskCheckpoint(taskId, chkId, activeDb);
 }
 
-function getTaskCheckpoint(taskId, executionId = null, db = null) {
+function getTaskCheckpoint(taskId, checkpointOrExecutionId = null, db = null) {
   const activeDb = db || getDb();
   let r = null;
-  if (executionId) {
-    r = activeDb.prepare('SELECT * FROM task_checkpoints WHERE task_id = ? AND execution_id = ? ORDER BY created_at DESC LIMIT 1').get(taskId, executionId);
+  if (checkpointOrExecutionId) {
+    r = activeDb.prepare(`
+      SELECT * FROM task_checkpoints 
+      WHERE task_id = ? AND (id = ? OR execution_id = ? OR attempt_id = ?) 
+      ORDER BY created_at DESC LIMIT 1
+    `).get(taskId, checkpointOrExecutionId, checkpointOrExecutionId, checkpointOrExecutionId);
   } else {
     r = activeDb.prepare('SELECT * FROM task_checkpoints WHERE task_id = ? ORDER BY created_at DESC LIMIT 1').get(taskId);
   }
@@ -2057,12 +2242,28 @@ function getTaskCheckpoint(taskId, executionId = null, db = null) {
     id: r.id,
     taskId: r.task_id,
     executionId: r.execution_id,
+    attemptId: r.attempt_id || null,
+    checkpointType: r.checkpoint_type || 'STAGE_BOUNDARY',
+    stage: r.stage || 'IMPLEMENTING',
     projectRoot: r.project_root,
+    workspaceRoot: r.workspace_root || null,
+    intentHash: r.intent_hash || null,
     contractHash: r.contract_hash,
     workspaceSnapshot: r.workspace_snapshot_json ? JSON.parse(r.workspace_snapshot_json) : null,
+    artifacts: r.artifacts_json ? JSON.parse(r.artifacts_json) : [],
+    lastMilestone: r.last_milestone || null,
+    pendingCriteria: r.pending_criteria_json ? JSON.parse(r.pending_criteria_json) : [],
+    verifiedOutput: r.verified_output || null,
+    resumeStrategy: r.resume_strategy || 'CHECKPOINT',
+    resumeEligibility: r.resume_eligibility || 'RESUME_AVAILABLE',
+    eligibilityReasons: r.eligibility_reasons_json ? JSON.parse(r.eligibility_reasons_json) : [],
     evidenceReference: r.evidence_reference,
     createdAt: r.created_at
   };
+}
+
+function getLatestTaskCheckpoint(taskId, db = null) {
+  return getTaskCheckpoint(taskId, null, db);
 }
 
 function listTaskCheckpoints(taskId, db = null) {
@@ -2072,12 +2273,241 @@ function listTaskCheckpoints(taskId, db = null) {
     id: r.id,
     taskId: r.task_id,
     executionId: r.execution_id,
+    attemptId: r.attempt_id || null,
+    checkpointType: r.checkpoint_type || 'STAGE_BOUNDARY',
+    stage: r.stage || 'IMPLEMENTING',
     projectRoot: r.project_root,
+    workspaceRoot: r.workspace_root || null,
+    intentHash: r.intent_hash || null,
     contractHash: r.contract_hash,
     workspaceSnapshot: r.workspace_snapshot_json ? JSON.parse(r.workspace_snapshot_json) : null,
+    artifacts: r.artifacts_json ? JSON.parse(r.artifacts_json) : [],
+    lastMilestone: r.last_milestone || null,
+    pendingCriteria: r.pending_criteria_json ? JSON.parse(r.pending_criteria_json) : [],
+    verifiedOutput: r.verified_output || null,
+    resumeStrategy: r.resume_strategy || 'CHECKPOINT',
+    resumeEligibility: r.resume_eligibility || 'RESUME_AVAILABLE',
+    eligibilityReasons: r.eligibility_reasons_json ? JSON.parse(r.eligibility_reasons_json) : [],
     evidenceReference: r.evidence_reference,
     createdAt: r.created_at
   }));
+}
+
+// -------------------------------------------------------------
+// Phase 10.11: Execution Attempts & Resume Tokens
+// -------------------------------------------------------------
+
+function createExecutionAttempt(params, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const attemptId = params.id || `ATT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  
+  let attemptNumber = params.attemptNumber;
+  if (!attemptNumber) {
+    const lastAttempt = activeDb.prepare('SELECT MAX(attempt_number) as max_num FROM execution_attempts WHERE task_id = ?').get(params.taskId);
+    attemptNumber = (lastAttempt?.max_num || 0) + 1;
+  }
+
+  activeDb.prepare(`
+    INSERT INTO execution_attempts (
+      id, task_id, attempt_number, parent_attempt_id, status, stage,
+      agent_id, provider, session_id, started_at, completed_at,
+      duration_ms, soft_deadline_ms, hard_deadline_ms, timeout_reason,
+      diagnostics_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    attemptId,
+    params.taskId,
+    attemptNumber,
+    params.parentAttemptId || null,
+    params.status || 'CREATED',
+    params.stage || 'PLANNING',
+    params.agentId || null,
+    params.provider || null,
+    params.sessionId || null,
+    params.startedAt || now,
+    params.completedAt || null,
+    params.durationMs || 0,
+    params.softDeadlineMs || null,
+    params.hardDeadlineMs || null,
+    params.timeoutReason || null,
+    params.diagnostics ? JSON.stringify(params.diagnostics) : null,
+    now,
+    now
+  );
+
+  activeDb.prepare('UPDATE tasks SET current_attempt_id = ?, updated_at = ? WHERE id = ?').run(attemptId, now, params.taskId);
+
+  return getExecutionAttempt(attemptId, activeDb);
+}
+
+function updateExecutionAttempt(id, updates, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  
+  activeDb.prepare(`
+    UPDATE execution_attempts SET
+      status = COALESCE(?, status),
+      stage = COALESCE(?, stage),
+      completed_at = COALESCE(?, completed_at),
+      duration_ms = COALESCE(?, duration_ms),
+      timeout_reason = COALESCE(?, timeout_reason),
+      diagnostics_json = COALESCE(?, diagnostics_json),
+      session_id = COALESCE(?, session_id),
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    updates.status || null,
+    updates.stage || null,
+    updates.completedAt || null,
+    updates.durationMs !== undefined ? updates.durationMs : null,
+    updates.timeoutReason || null,
+    updates.diagnostics ? JSON.stringify(updates.diagnostics) : null,
+    updates.sessionId || null,
+    now,
+    id
+  );
+
+  return getExecutionAttempt(id, activeDb);
+}
+
+function getExecutionAttempt(id, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM execution_attempts WHERE id = ?').get(id);
+  if (!row) return null;
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    attemptNumber: row.attempt_number,
+    parentAttemptId: row.parent_attempt_id,
+    status: row.status,
+    stage: row.stage,
+    agentId: row.agent_id,
+    provider: row.provider,
+    sessionId: row.session_id,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    durationMs: row.duration_ms,
+    softDeadlineMs: row.soft_deadline_ms,
+    hardDeadlineMs: row.hard_deadline_ms,
+    timeoutReason: row.timeout_reason,
+    diagnostics: row.diagnostics_json ? JSON.parse(row.diagnostics_json) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function listExecutionAttempts(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY attempt_number ASC').all(taskId);
+  return rows.map(row => ({
+    id: row.id,
+    taskId: row.task_id,
+    attemptNumber: row.attempt_number,
+    parentAttemptId: row.parent_attempt_id,
+    status: row.status,
+    stage: row.stage,
+    agentId: row.agent_id,
+    provider: row.provider,
+    sessionId: row.session_id,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    durationMs: row.duration_ms,
+    softDeadlineMs: row.soft_deadline_ms,
+    hardDeadlineMs: row.hard_deadline_ms,
+    timeoutReason: row.timeout_reason,
+    diagnostics: row.diagnostics_json ? JSON.parse(row.diagnostics_json) : null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+function getLatestExecutionAttempt(taskId, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY attempt_number DESC LIMIT 1').get(taskId);
+  if (!row) return null;
+  return getExecutionAttempt(row.id, activeDb);
+}
+
+function createResumeConfirmationToken(params, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const token = params.token || `RTOK-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const ttlMs = params.ttlMs || 15 * 60 * 1000;
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+
+  activeDb.prepare(`
+    INSERT INTO resume_confirmation_tokens (
+      token, task_id, checkpoint_id, project_root, budget_policy_json,
+      expires_at, used, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+  `).run(
+    token,
+    params.taskId,
+    params.checkpointId,
+    params.projectRoot,
+    JSON.stringify(params.budgetPolicy || {}),
+    expiresAt,
+    now
+  );
+
+  return {
+    token,
+    taskId: params.taskId,
+    checkpointId: params.checkpointId,
+    projectRoot: params.projectRoot,
+    budgetPolicy: params.budgetPolicy || {},
+    expiresAt,
+    used: false,
+    createdAt: now
+  };
+}
+
+function verifyAndConsumeResumeConfirmationToken(token, taskId, db = null) {
+  const activeDb = db || getDb();
+  activeDb.exec('BEGIN IMMEDIATE');
+  try {
+    const row = activeDb.prepare('SELECT * FROM resume_confirmation_tokens WHERE token = ? AND task_id = ?').get(token, taskId);
+    if (!row) {
+      activeDb.exec('ROLLBACK');
+      const err = new Error('Invalid resume token: Token does not exist or is not associated with this task.');
+      err.code = 'INVALID_RESUME_TOKEN';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    if (row.used === 1) {
+      activeDb.exec('ROLLBACK');
+      const err = new Error('Resume token has already been used. Duplicate resume execution is prohibited.');
+      err.code = 'RESUME_TOKEN_ALREADY_USED';
+      err.statusCode = 409;
+      throw err;
+    }
+
+    if (new Date(row.expires_at).getTime() < Date.now()) {
+      activeDb.exec('ROLLBACK');
+      const err = new Error('Resume token has expired. Please preview resume again to obtain a fresh token.');
+      err.code = 'RESUME_TOKEN_EXPIRED';
+      err.statusCode = 400;
+      throw err;
+    }
+
+    activeDb.prepare('UPDATE resume_confirmation_tokens SET used = 1 WHERE token = ?').run(token);
+    activeDb.exec('COMMIT');
+
+    return {
+      token: row.token,
+      taskId: row.task_id,
+      checkpointId: row.checkpoint_id,
+      projectRoot: row.project_root,
+      budgetPolicy: row.budget_policy_json ? JSON.parse(row.budget_policy_json) : {},
+      expiresAt: row.expires_at,
+      used: true
+    };
+  } catch (err) {
+    try { activeDb.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
 }
 
 module.exports = {
@@ -2139,5 +2569,14 @@ module.exports = {
   listTaskContinuations,
   createTaskCheckpoint,
   getTaskCheckpoint,
-  listTaskCheckpoints
+  getLatestTaskCheckpoint,
+  listTaskCheckpoints,
+  // Phase 10.11: Execution Attempts & Resume Tokens
+  createExecutionAttempt,
+  updateExecutionAttempt,
+  getExecutionAttempt,
+  listExecutionAttempts,
+  getLatestExecutionAttempt,
+  createResumeConfirmationToken,
+  verifyAndConsumeResumeConfirmationToken
 };

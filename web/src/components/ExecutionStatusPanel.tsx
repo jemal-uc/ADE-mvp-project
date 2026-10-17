@@ -91,6 +91,17 @@ export const ExecutionStatusPanel: React.FC<ExecutionStatusPanelProps> = ({
     stageBg = 'rgba(192, 132, 252, 0.15)';
     stageBorder = '#a855f7';
     isPulsing = true;
+  } else if (task.status === 'TIMED_OUT') {
+    stageLabel = 'Execution timed out';
+    stageColor = '#f97316';
+    stageBg = 'rgba(249, 115, 22, 0.15)';
+    stageBorder = '#ea580c';
+  } else if (task.status === 'RESUMING') {
+    stageLabel = 'Worker resuming execution';
+    stageColor = '#38bdf8';
+    stageBg = 'rgba(56, 189, 248, 0.15)';
+    stageBorder = '#0284c7';
+    isPulsing = true;
   } else if (task.status === 'FAILED') {
     stageLabel = 'Execution failed';
     stageColor = '#f87171';

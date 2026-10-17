@@ -43,10 +43,18 @@ const {
   getTask,
   listTasks: dbListTasks,
   addTaskEvent,
-  getTaskEvents
+  getTaskEvents,
+  createExecutionAttempt,
+  updateExecutionAttempt,
+  getExecutionAttempt,
+  getLatestTaskCheckpoint
 } = require('./db');
 const { recordInterAgentEvent, EVENT_TYPES, EVENT_CLASSES } = require('./events');
 const { saveArtifact } = require('./artifacts');
+const { deriveExecutionBudget } = require('./execution-budget');
+const { saveExecutionCheckpoint, captureWorkspaceSnapshot } = require('./checkpoint-service');
+const { defaultResumeEligibilityEvaluator } = require('./resume-evaluator');
+const { defaultResumeCoordinator } = require('./resume-coordinator');
 
 class OrchestrationEngine extends EventEmitter {
   constructor(registry = defaultRegistry, lockManager = defaultWorkspaceLockManager) {
@@ -55,6 +63,8 @@ class OrchestrationEngine extends EventEmitter {
     this.lockManager = lockManager;
     this.capabilityRouter = new CapabilityRouter(this.registry);
     this.activeExecutions = new Map(); // taskId -> { activePid, cancelToken, startTime }
+    this.resumeCoordinator = defaultResumeCoordinator;
+    this.resumeCoordinator.setEngine(this);
   }
 
   _finishExecution(taskId, projectRoot) {
@@ -354,7 +364,8 @@ class OrchestrationEngine extends EventEmitter {
       throw new Error(`Task "${taskId}" is already actively running.`);
     }
 
-    if (isTerminalState(task.status) && task.status !== TASK_STATES.QUEUED) {
+    const isResumedExecution = Boolean(options.isResumed || task.status === TASK_STATES.RESUMING);
+    if (!isResumedExecution && isTerminalState(task.status) && task.status !== TASK_STATES.QUEUED) {
       throw new Error(`Cannot execute task "${taskId}" in terminal state: ${task.status}`);
     }
 
@@ -399,11 +410,19 @@ class OrchestrationEngine extends EventEmitter {
     prepareProjectDirectory(projectRoots.projectRoot);
 
     // Phase 10.10: Exclusive Workspace Mutation Lock
-    this.lockManager.acquireMutationLock(projectRoots.projectRoot, taskId, {
-      taskPrompt: task.prompt,
-      parentTaskId: task.parentTaskId,
-      continuationId: task.continuationId
-    });
+    try {
+      this.lockManager.acquireMutationLock(projectRoots.projectRoot, taskId, {
+        taskPrompt: task.prompt,
+        parentTaskId: task.parentTaskId,
+        continuationId: task.continuationId,
+        isResumed: isResumedExecution
+      });
+    } catch (err) {
+      const activeLock = this.lockManager.getLock(projectRoots.projectRoot);
+      if (!activeLock || activeLock.taskId !== taskId) {
+        throw err;
+      }
+    }
 
     let projectIntelligence = task.projectIntelligence;
     if (!projectIntelligence) {
@@ -433,162 +452,230 @@ class OrchestrationEngine extends EventEmitter {
     const workerAgent = this.registry.getAgent(roles.implementer || 'antigravity');
     const reviewerAgent = this.registry.getAgent(roles.reviewer || 'codex');
 
+    // Phase 10.11: Derive Adaptive Execution Budget & Create Durable ExecutionAttempt
+    const budgetPolicy = deriveExecutionBudget({
+      projectIntelligence,
+      userIntent,
+      taskPlan: task.plan,
+      contract: task.contract,
+      userOverrides: timeouts
+    });
+
+    let attempt = options.attemptId ? getExecutionAttempt(options.attemptId) : null;
+    if (!attempt) {
+      attempt = createExecutionAttempt({
+        taskId,
+        status: 'RUNNING',
+        stage: isResumedExecution ? TASK_STATES.IMPLEMENTING : 'PLANNING',
+        agentId: isResumedExecution ? workerAgent.id : analystAgent.id,
+        provider: isResumedExecution ? workerAgent.provider : analystAgent.provider,
+        softDeadlineMs: budgetPolicy.workerSoftDeadlineMs,
+        hardDeadlineMs: budgetPolicy.workerTimeoutMs
+      });
+    } else {
+      updateExecutionAttempt(attempt.id, {
+        status: 'RUNNING',
+        stage: isResumedExecution ? TASK_STATES.IMPLEMENTING : 'PLANNING',
+        startedAt: new Date().toISOString()
+      });
+    }
+
     try {
-      // -------------------------------------------------------------
-      // STAGE 1: PLANNING (Codex Analyst)
-      // -------------------------------------------------------------
-      validateTransition(task.status, TASK_STATES.PLANNING);
-      upsertTask({ id: taskId, status: TASK_STATES.PLANNING, maxRevisions, revisionCount: 0 });
-      emitEvent(TASK_STATES.PLANNING, `Planning task with analyst agent: ${analystAgent.name}...`);
-      recordEvent({
-        eventType: EVENT_TYPES.DELEGATION_REQUESTED,
-        senderAgentId: 'orchestrator',
-        senderRole: 'coordinator',
-        recipientAgentId: analystAgent.id,
-        recipientRole: 'analyst',
-        message: `Coordinator delegated task analysis to ${analystAgent.name}`,
-        payload: { role: 'analyst', prompt: task.prompt, workflow: routed.workflow, profile: projectIntelligence?.profileId },
-        executionStage: TASK_STATES.PLANNING
-      });
+      let planResult;
+      let contract;
+      let validatedTargetFile;
 
-      let planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
-        timeoutMs: timeouts.planning,
-        model: analystAgent.model,
-        userIntent,
-        projectRoot: projectRoots.projectRoot,
-        relativeProjectDir: projectRoots.relativeProjectDir
-      });
+      if (isResumedExecution && task.plan && task.contract) {
+        planResult = { taskPlan: task.plan };
+        contract = task.contract;
+        const primaryTargetFile = (planResult.taskPlan.targetFiles && planResult.taskPlan.targetFiles[0]) || planResult.taskPlan.targetFile;
+        validatedTargetFile = validateTargetPath(task.workspace, primaryTargetFile);
 
-      // Deliverable Integrity Validation (Bounded Replanning Loop, Max 2 Attempts)
-      let planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
-      let replanAttempts = 0;
-      while (!planValidation.valid && replanAttempts < 2) {
-        replanAttempts++;
+        validateTransition(task.status, TASK_STATES.RESUMING);
+        upsertTask({ id: taskId, status: TASK_STATES.RESUMING, maxRevisions, revisionCount: 0 });
+        emitEvent(TASK_STATES.RESUMING, `Resuming task with preserved contract and adaptive budget (Attempt ${attempt.attemptNumber})...`);
         recordEvent({
           eventType: EVENT_CLASSES.SYSTEM_EVENT,
-          senderAgentId: 'system',
-          senderRole: 'system',
-          recipientAgentId: analystAgent.id,
-          recipientRole: 'analyst',
-          message: `Plan rejected by Intent Validator (Attempt ${replanAttempts}/2): ${planValidation.errors.join('; ')}. Replanning required.`,
-          payload: { errors: planValidation.errors, plan: planResult.taskPlan },
-          executionStage: TASK_STATES.PLANNING
-        });
-        emitEvent(TASK_STATES.PLANNING, `Plan rejected (${planValidation.errors.join('; ')}). Requesting revised plan from analyst (Attempt ${replanAttempts}/2)...`);
-
-        planResult = await analystAgent.executePlan(
-          `${task.prompt}\n\nCRITICAL: PREVIOUS PLAN WAS REJECTED BY INTENT VALIDATOR:\n- ${planValidation.errors.join('\n- ')}\nYou MUST plan real working code files and executable entrypoints. Do NOT plan only contracts, markdown, or documentation.`,
-          task.workspace,
-          {
-            timeoutMs: timeouts.planning,
-            model: analystAgent.model,
-            userIntent,
-            projectRoot: projectRoots.projectRoot,
-            relativeProjectDir: projectRoots.relativeProjectDir
-          }
-        );
-        planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
-      }
-
-      if (!planValidation.valid) {
-        const errorMsg = `Planning failed deliverable integrity validation: ${planValidation.errors.join('; ')}`;
-        validateTransition(TASK_STATES.PLANNING, TASK_STATES.FAILED);
-        upsertTask({
-          id: taskId,
-          status: TASK_STATES.FAILED,
-          completedAt: new Date().toISOString(),
-          durationMs: Date.now() - executionContext.startTime,
-          error: {
-            code: 'INTENT_VIOLATION',
-            classification: 'INVALID_PLAN',
-            message: errorMsg,
-            errors: planValidation.errors
-          }
-        });
-        recordEvent({
-          eventType: EVENT_CLASSES.ESCALATION,
-          senderAgentId: 'system',
-          senderRole: 'system',
+          senderAgentId: 'orchestrator',
+          senderRole: 'coordinator',
           recipientAgentId: 'all',
           recipientRole: 'all',
-          message: `❌ Task failed: ${errorMsg}`,
-          payload: { errors: planValidation.errors },
-          executionStage: TASK_STATES.FAILED
+          message: `Execution resumed with preserved contract (Hash: ${contract.contractHash?.substring(0, 10)}..., Target: ${contract.targetFiles?.join(', ')})`,
+          payload: { attemptId: attempt.id, plan: planResult.taskPlan, contract },
+          executionStage: TASK_STATES.RESUMING
         });
-        emitEvent(TASK_STATES.FAILED, errorMsg);
-        this._finishExecution(taskId, projectRoots?.projectRoot);
-        return this.getTaskStatus(taskId);
+      } else {
+        // -------------------------------------------------------------
+        // STAGE 1: PLANNING (Codex Analyst)
+        // -------------------------------------------------------------
+        validateTransition(task.status, TASK_STATES.PLANNING);
+        upsertTask({ id: taskId, status: TASK_STATES.PLANNING, maxRevisions, revisionCount: 0 });
+        emitEvent(TASK_STATES.PLANNING, `Planning task with analyst agent: ${analystAgent.name}...`);
+        recordEvent({
+          eventType: EVENT_TYPES.DELEGATION_REQUESTED,
+          senderAgentId: 'orchestrator',
+          senderRole: 'coordinator',
+          recipientAgentId: analystAgent.id,
+          recipientRole: 'analyst',
+          message: `Coordinator delegated task analysis to ${analystAgent.name}`,
+          payload: { role: 'analyst', prompt: task.prompt, workflow: routed.workflow, profile: projectIntelligence?.profileId },
+          executionStage: TASK_STATES.PLANNING
+        });
+
+        planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
+          timeoutMs: timeouts.planning || budgetPolicy.planningTimeoutMs,
+          model: analystAgent.model,
+          userIntent,
+          projectRoot: projectRoots.projectRoot,
+          relativeProjectDir: projectRoots.relativeProjectDir
+        });
+
+        // Deliverable Integrity Validation (Bounded Replanning Loop, Max 2 Attempts)
+        let planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
+        let replanAttempts = 0;
+        while (!planValidation.valid && replanAttempts < 2) {
+          replanAttempts++;
+          recordEvent({
+            eventType: EVENT_CLASSES.SYSTEM_EVENT,
+            senderAgentId: 'system',
+            senderRole: 'system',
+            recipientAgentId: analystAgent.id,
+            recipientRole: 'analyst',
+            message: `Plan rejected by Intent Validator (Attempt ${replanAttempts}/2): ${planValidation.errors.join('; ')}. Replanning required.`,
+            payload: { errors: planValidation.errors, plan: planResult.taskPlan },
+            executionStage: TASK_STATES.PLANNING
+          });
+          emitEvent(TASK_STATES.PLANNING, `Plan rejected (${planValidation.errors.join('; ')}). Requesting revised plan from analyst (Attempt ${replanAttempts}/2)...`);
+
+          planResult = await analystAgent.executePlan(
+            `${task.prompt}\n\nCRITICAL: PREVIOUS PLAN WAS REJECTED BY INTENT VALIDATOR:\n- ${planValidation.errors.join('\n- ')}\nYou MUST plan real working code files and executable entrypoints. Do NOT plan only contracts, markdown, or documentation.`,
+            task.workspace,
+            {
+              timeoutMs: timeouts.planning,
+              model: analystAgent.model,
+              userIntent,
+              projectRoot: projectRoots.projectRoot,
+              relativeProjectDir: projectRoots.relativeProjectDir
+            }
+          );
+          planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
+        }
+
+        if (!planValidation.valid) {
+          const errorMsg = `Planning failed deliverable integrity validation: ${planValidation.errors.join('; ')}`;
+          validateTransition(TASK_STATES.PLANNING, TASK_STATES.FAILED);
+          upsertTask({
+            id: taskId,
+            status: TASK_STATES.FAILED,
+            completedAt: new Date().toISOString(),
+            durationMs: Date.now() - executionContext.startTime,
+            error: {
+              code: 'INTENT_VIOLATION',
+              classification: 'INVALID_PLAN',
+              message: errorMsg,
+              errors: planValidation.errors
+            }
+          });
+          recordEvent({
+            eventType: EVENT_CLASSES.ESCALATION,
+            senderAgentId: 'system',
+            senderRole: 'system',
+            recipientAgentId: 'all',
+            recipientRole: 'all',
+            message: `❌ Task failed: ${errorMsg}`,
+            payload: { errors: planValidation.errors },
+            executionStage: TASK_STATES.FAILED
+          });
+          emitEvent(TASK_STATES.FAILED, errorMsg);
+          this._finishExecution(taskId, projectRoots?.projectRoot);
+          return this.getTaskStatus(taskId);
+        }
+
+        const primaryTargetFile = (planResult.taskPlan.targetFiles && planResult.taskPlan.targetFiles[0]) || planResult.taskPlan.targetFile;
+        validatedTargetFile = validateTargetPath(task.workspace, primaryTargetFile);
+
+        const allowedDirs = (planResult.taskPlan.allowedDirectories && planResult.taskPlan.allowedDirectories.length > 0)
+          ? planResult.taskPlan.allowedDirectories
+          : (projectRoots.relativeProjectDir ? [projectRoots.relativeProjectDir] : []);
+
+        // Phase 10.3.1 / 10.6 / 10.9: Enforce Immutable, Validated Task Contract with Profile and Intent
+        contract = createContractFromPlan(planResult.taskPlan, task.prompt, task.workspace, {
+          projectProfile: projectIntelligence?.profileId || 'generic-polyglot',
+          platformConstraints: projectIntelligence?.platform || null,
+          detectedToolchains: projectIntelligence?.requiredToolchains || [],
+          allowedDirectories: allowedDirs,
+          projectRoot: projectRoots.projectRoot,
+          userIntent
+        });
+        upsertTask({
+          id: taskId,
+          plan: planResult.taskPlan,
+          contract
+        });
+        logger.setPhase('planning', {
+          status: 'SUCCESS',
+          agent: analystAgent.name,
+          taskPlan: planResult.taskPlan,
+          contract,
+          validatedTargetFile
+        });
+
+        let planArtifact = null;
+        try {
+          planArtifact = saveArtifact({
+            taskId,
+            artifactType: 'plan',
+            name: 'task-plan.json',
+            content: JSON.stringify(planResult.taskPlan, null, 2),
+            mimeType: 'application/json'
+          });
+        } catch {}
+
+        let contractArtifact = null;
+        try {
+          contractArtifact = saveArtifact({
+            taskId,
+            artifactType: 'contract',
+            name: 'task-contract.json',
+            content: JSON.stringify(contract, null, 2),
+            mimeType: 'application/json'
+          });
+        } catch {}
+
+        recordEvent({
+          eventType: EVENT_TYPES.PLAN_SUBMITTED,
+          senderAgentId: analystAgent.id,
+          senderRole: 'analyst',
+          recipientAgentId: 'orchestrator',
+          recipientRole: 'coordinator',
+          contractHash: contract.contractHash,
+          message: `Analyst submitted validated task contract (Hash: ${contract.contractHash.substring(0, 10)}..., Target: ${contract.targetFiles.join(', ')}, Criteria: ${contract.acceptanceCriteria.length})`,
+          payload: { plan: planResult.taskPlan, contract },
+          artifactReferences: [planArtifact, contractArtifact].filter(Boolean),
+          executionStage: TASK_STATES.PLANNING
+        });
+
+        emitEvent(
+          TASK_STATES.PLANNING,
+          `Task plan generated by ${analystAgent.name} (Target: ${contract.targetFiles.join(', ')}, Criteria: ${contract.acceptanceCriteria.length})`,
+          planResult.taskPlan
+        );
+
+        // Phase 10.11: Checkpoint on Plan Completion
+        saveExecutionCheckpoint({
+          taskId,
+          attemptId: attempt.id,
+          checkpointType: 'PLAN_COMPLETED',
+          stage: TASK_STATES.PLANNING,
+          projectRoot: projectRoots.projectRoot,
+          workspaceRoot: task.workspace,
+          intentHash: userIntent?.intentHash,
+          contractHash: contract.contractHash,
+          contract,
+          lastMilestone: 'Planning completed and contract established',
+          pendingCriteria: contract.acceptanceCriteria
+        });
       }
-
-      const primaryTargetFile = (planResult.taskPlan.targetFiles && planResult.taskPlan.targetFiles[0]) || planResult.taskPlan.targetFile;
-      const validatedTargetFile = validateTargetPath(task.workspace, primaryTargetFile);
-
-      const allowedDirs = (planResult.taskPlan.allowedDirectories && planResult.taskPlan.allowedDirectories.length > 0)
-        ? planResult.taskPlan.allowedDirectories
-        : (projectRoots.relativeProjectDir ? [projectRoots.relativeProjectDir] : []);
-
-      // Phase 10.3.1 / 10.6 / 10.9: Enforce Immutable, Validated Task Contract with Profile and Intent
-      const contract = createContractFromPlan(planResult.taskPlan, task.prompt, task.workspace, {
-        projectProfile: projectIntelligence?.profileId || 'generic-polyglot',
-        platformConstraints: projectIntelligence?.platform || null,
-        detectedToolchains: projectIntelligence?.requiredToolchains || [],
-        allowedDirectories: allowedDirs,
-        projectRoot: projectRoots.projectRoot,
-        userIntent
-      });
-      upsertTask({
-        id: taskId,
-        plan: planResult.taskPlan,
-        contract
-      });
-      logger.setPhase('planning', {
-        status: 'SUCCESS',
-        agent: analystAgent.name,
-        taskPlan: planResult.taskPlan,
-        contract,
-        validatedTargetFile
-      });
-
-      let planArtifact = null;
-      try {
-        planArtifact = saveArtifact({
-          taskId,
-          artifactType: 'plan',
-          name: 'task-plan.json',
-          content: JSON.stringify(planResult.taskPlan, null, 2),
-          mimeType: 'application/json'
-        });
-      } catch {}
-
-      let contractArtifact = null;
-      try {
-        contractArtifact = saveArtifact({
-          taskId,
-          artifactType: 'contract',
-          name: 'task-contract.json',
-          content: JSON.stringify(contract, null, 2),
-          mimeType: 'application/json'
-        });
-      } catch {}
-
-      recordEvent({
-        eventType: EVENT_TYPES.PLAN_SUBMITTED,
-        senderAgentId: analystAgent.id,
-        senderRole: 'analyst',
-        recipientAgentId: 'orchestrator',
-        recipientRole: 'coordinator',
-        contractHash: contract.contractHash,
-        message: `Analyst submitted validated task contract (Hash: ${contract.contractHash.substring(0, 10)}..., Target: ${contract.targetFiles.join(', ')}, Criteria: ${contract.acceptanceCriteria.length})`,
-        payload: { plan: planResult.taskPlan, contract },
-        artifactReferences: [planArtifact, contractArtifact].filter(Boolean),
-        executionStage: TASK_STATES.PLANNING
-      });
-
-      emitEvent(
-        TASK_STATES.PLANNING,
-        `Task plan generated by ${analystAgent.name} (Target: ${contract.targetFiles.join(', ')}, Criteria: ${contract.acceptanceCriteria.length})`,
-        planResult.taskPlan
-      );
 
       // Check for cancellation
       if (getTask(taskId).status === TASK_STATES.CANCELLED) return this.getTaskStatus(taskId);
@@ -727,21 +814,57 @@ class OrchestrationEngine extends EventEmitter {
           } else if (lastVerification && lastVerification.verdict !== VERIFICATION_VERDICTS.ALIGNED) {
             revisionFeedback = `Analyst Verification Feedback: ${lastVerification.decisionExplanation?.summary || ''}\nRationale: ${lastVerification.decisionExplanation?.rationale || ''}`;
           }
+        } else if (isResumedExecution) {
+          const checkpoint = getLatestTaskCheckpoint(taskId);
+          const pendingCriteria = checkpoint?.pendingCriteria || activeContract.acceptanceCriteria || [];
+          revisionFeedback = `RESUMING EXECUTION (Attempt ${attempt.attemptNumber || 2}):\nPreserved deliverables already exist on disk in ${projectRoots.relativeProjectDir || task.workspace}.\nRemaining criteria to complete:\n${pendingCriteria.map(c => `- ${typeof c === 'string' ? c : (c.description || JSON.stringify(c))}`).join('\n')}\nDO NOT rewrite existing working files from scratch. Complete the implementation satisfying all remaining criteria.`;
         }
 
-        // Execute Worker with child process tracking
+        // Phase 10.11: Checkpoint on Worker Start
+        updateExecutionAttempt(attempt.id, { stage: TASK_STATES.IMPLEMENTING });
+        saveExecutionCheckpoint({
+          taskId,
+          attemptId: attempt.id,
+          checkpointType: 'WORKER_STARTED',
+          stage: TASK_STATES.IMPLEMENTING,
+          projectRoot: projectRoots.projectRoot,
+          workspaceRoot: task.workspace,
+          intentHash: userIntent?.intentHash,
+          contractHash: activeContract.contractHash,
+          contract: activeContract,
+          lastMilestone: `Worker implementation started (Round ${revisionRound})`,
+          pendingCriteria: activeContract.acceptanceCriteria
+        });
+
+        // Execute Worker with child process tracking and adaptive watchdog
         const workerResult = await workerAgent.executeWork(
           planResult.taskPlan,
           task.workspace,
           validatedTargetFile,
           {
-            timeoutMs: timeouts.worker,
+            timeoutMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
+            hardDeadlineMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
+            softDeadlineMs: budgetPolicy.workerSoftDeadlineMs,
+            noProgressTimeoutMs: budgetPolicy.noProgressTimeoutMs,
+            softExtensionMs: budgetPolicy.softExtensionMs,
+            maxSoftExtensions: budgetPolicy.maxSoftExtensions,
             model: workerAgent.model,
             contract: activeContract,
             revisionRound,
             revisionFeedback,
             onSpawn: (proc) => {
               executionContext.activePid = proc.pid;
+            },
+            onProgress: (prog) => {
+              if (prog.type === 'FILE_MODIFIED') {
+                emitEvent(TASK_STATES.IMPLEMENTING, `Worker active progress: modified file in ${projectRoots.relativeProjectDir}`);
+              }
+            },
+            onSoftDeadline: ({ elapsedMs, deadlineMs }) => {
+              emitEvent(TASK_STATES.IMPLEMENTING, `Worker approaching execution deadline (${Math.round(elapsedMs / 1000)}s / ${Math.round(deadlineMs / 1000)}s)...`);
+            },
+            onDeadlineExtended: ({ newDeadlineMs, extensionsUsed, maxExtensions }) => {
+              emitEvent(TASK_STATES.IMPLEMENTING, `Active progress detected. Execution deadline extended to ${Math.round(newDeadlineMs / 1000)}s (${extensionsUsed}/${maxExtensions}).`);
             }
           }
         );
@@ -767,6 +890,41 @@ class OrchestrationEngine extends EventEmitter {
             } catch {}
           }
 
+          // Phase 10.11: Save Checkpoint on Timeout
+          const timeoutCheckpoint = saveExecutionCheckpoint({
+            taskId,
+            attemptId: attempt.id,
+            checkpointType: 'TIMEOUT_PRESERVATION',
+            stage: 'TIMED_OUT',
+            projectRoot: projectRoots.projectRoot,
+            workspaceRoot: task.workspace,
+            intentHash: userIntent?.intentHash,
+            contractHash: activeContract.contractHash,
+            contract: activeContract,
+            artifacts: partialArtifact ? [partialArtifact] : [],
+            lastMilestone: `Worker timed out in round ${revisionRound} (${workerResult.durationMs}ms)`,
+            pendingCriteria: activeContract.acceptanceCriteria,
+            resumeStrategy: 'CHECKPOINT',
+            resumeEligibility: 'RESUME_AVAILABLE'
+          });
+
+          // Evaluate resume eligibility
+          const resumeEval = defaultResumeEligibilityEvaluator.evaluate(taskId);
+
+          updateExecutionAttempt(attempt.id, {
+            status: 'TIMED_OUT',
+            stage: 'TIMED_OUT',
+            completedAt: new Date().toISOString(),
+            durationMs: workerResult.durationMs,
+            timeoutReason: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}.`,
+            diagnostics: {
+              classification: workerResult.classification || 'TIMEOUT',
+              partialDiffBytes: partialDiff.length,
+              extensionsUsed: workerResult.extensionsUsed || 0,
+              resumeEligibility: resumeEval.eligibility
+            }
+          });
+
           validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.TIMED_OUT);
           upsertTask({
             id: taskId,
@@ -775,13 +933,17 @@ class OrchestrationEngine extends EventEmitter {
             durationMs: Date.now() - executionContext.startTime,
             gitDiff: partialDiff,
             scope: partialScope,
+            latestCheckpointId: timeoutCheckpoint.id,
+            resumeEligibility: resumeEval.eligibility,
             error: {
               code: 'WORKER_TIMEOUT',
               classification: workerResult.classification || 'TIMEOUT',
-              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}. Partial unverified diff captured (${partialDiff.length} bytes).`,
-              remediation: 'Worker exceeded allotted execution deadline. For complex assets (e.g. standalone HTML applications), configure an extended worker timeout (up to 600s) in task options.',
+              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}. Preserved checkpoint ${timeoutCheckpoint.id}. Resume available after review.`,
+              remediation: 'Worker exceeded allotted execution deadline. Review preserved deliverables and resume task with an adaptive budget.',
               partialDiffBytes: partialDiff ? partialDiff.length : 0,
-              partialArtifactId: partialArtifact ? partialArtifact.id : null
+              partialArtifactId: partialArtifact ? partialArtifact.id : null,
+              checkpointId: timeoutCheckpoint.id,
+              resumeEligibility: resumeEval.eligibility
             }
           });
 
@@ -1425,6 +1587,27 @@ class OrchestrationEngine extends EventEmitter {
         logger.setStatus('COMPLETED_SUCCESS');
         const logPath = logger.save();
 
+        updateExecutionAttempt(attempt.id, {
+          status: 'COMPLETED',
+          stage: TASK_STATES.COMPLETED,
+          completedAt: new Date().toISOString(),
+          durationMs: totalDurationMs
+        });
+
+        saveExecutionCheckpoint({
+          taskId,
+          attemptId: attempt.id,
+          checkpointType: 'QA_COMPLETED',
+          stage: TASK_STATES.COMPLETED,
+          projectRoot: projectRoots.projectRoot,
+          workspaceRoot: task.workspace,
+          intentHash: userIntent?.intentHash,
+          contractHash: activeContract.contractHash,
+          contract: activeContract,
+          lastMilestone: 'Task completed successfully and verified by QA',
+          pendingCriteria: []
+        });
+
         upsertTask({
           id: taskId,
           status: TASK_STATES.COMPLETED,
@@ -1531,6 +1714,34 @@ class OrchestrationEngine extends EventEmitter {
       logger.setStatus(finalState === TASK_STATES.NEEDS_HUMAN_REVIEW ? 'ESCALATED_HUMAN_REVIEW' : 'FAILED');
       const logPath = logger.save();
 
+      updateExecutionAttempt(attempt.id, {
+        status: finalState,
+        stage: finalState,
+        completedAt: new Date().toISOString(),
+        durationMs: totalDurationMs,
+        diagnostics: { failureCode, failureMessage }
+      });
+
+      if (finalState === TASK_STATES.NEEDS_HUMAN_REVIEW) {
+        saveExecutionCheckpoint({
+          taskId,
+          attemptId: attempt.id,
+          checkpointType: 'HUMAN_REVIEW_PRESERVATION',
+          stage: TASK_STATES.NEEDS_HUMAN_REVIEW,
+          projectRoot: projectRoots.projectRoot,
+          workspaceRoot: task.workspace,
+          intentHash: userIntent?.intentHash,
+          contractHash: activeContract?.contractHash,
+          contract: activeContract,
+          lastMilestone: `Task held for human review (${failureMessage})`,
+          pendingCriteria: (activeContract?.acceptanceCriteria || []).filter(c => {
+            const desc = typeof c === 'string' ? c : c.description;
+            const evalMatch = lastReview?.criteriaEvaluations?.find(e => e.criterion === desc);
+            return !evalMatch || !evalMatch.satisfied;
+          })
+        });
+      }
+
       upsertTask({
         id: taskId,
         status: finalState,
@@ -1635,6 +1846,16 @@ class OrchestrationEngine extends EventEmitter {
       });
 
       const totalDurationMs = Date.now() - executionContext.startTime;
+      if (attempt) {
+        updateExecutionAttempt(attempt.id, {
+          status: 'FAILED',
+          stage: errorStatus,
+          completedAt: new Date().toISOString(),
+          durationMs: totalDurationMs,
+          timeoutReason: err.message
+        });
+      }
+
       upsertTask({
         id: taskId,
         status: errorStatus,
@@ -1652,6 +1873,22 @@ class OrchestrationEngine extends EventEmitter {
       this._finishExecution(taskId, projectRoots?.projectRoot);
       return this.getTaskStatus(taskId);
     }
+  }
+
+  /**
+   * Resumes a previously interrupted, timed-out, or halted task from its latest checkpoint.
+   *
+   * @param {string} taskId
+   * @param {string} attemptId
+   * @param {object} [options]
+   * @returns {Promise<object>}
+   */
+  async executeResumedTask(taskId, attemptId, options = {}) {
+    return this.executeTask(taskId, {
+      ...options,
+      attemptId,
+      isResumed: true
+    });
   }
 
   getAgentRegistry() {

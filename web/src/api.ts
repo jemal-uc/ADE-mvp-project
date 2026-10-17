@@ -150,6 +150,9 @@ export interface TaskRecord {
   humanDisposition?: string | null;
   parentTaskId?: string | null;
   continuationId?: string | null;
+  currentAttemptId?: string | null;
+  latestCheckpointId?: string | null;
+  resumeEligibility?: string | null;
 }
 
 export interface AgentInfo {
@@ -1133,4 +1136,201 @@ export async function fetchTaskContinuations(taskId: string): Promise<{
   if (!res.ok) throw new Error('Failed to load task continuations.');
   return res.json();
 }
+
+// -------------------------------------------------------------
+// PHASE 10.11: EXECUTION ATTEMPTS, CHECKPOINTS & RESUME APIS
+// -------------------------------------------------------------
+
+export interface ExecutionAttemptRecord {
+  id: string;
+  taskId: string;
+  attemptNumber: number;
+  parentAttemptId?: string | null;
+  status: string;
+  stage: string;
+  agentId?: string | null;
+  provider?: string | null;
+  sessionId?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+  durationMs?: number | null;
+  softDeadlineMs?: number | null;
+  hardDeadlineMs?: number | null;
+  timeoutReason?: string | null;
+  diagnostics?: any;
+}
+
+export interface TaskCheckpointRecord {
+  id: string;
+  taskId: string;
+  attemptId?: string | null;
+  checkpointType: string;
+  stage: string;
+  timestamp: string;
+  intentHash?: string | null;
+  contractHash?: string | null;
+  projectRoot: string;
+  workspaceRoot: string;
+  workspaceSnapshot?: any;
+  contract?: any;
+  artifacts?: any[];
+  lastMilestone?: string | null;
+  pendingCriteria?: any[];
+  verifiedOutput?: any;
+  resumeStrategy?: string | null;
+  resumeEligibility?: string | null;
+  eligibilityReasons?: string[];
+}
+
+export interface ResumeEligibilityResult {
+  taskId: string;
+  eligibility: 'RESUME_AVAILABLE' | 'RESUME_REQUIRES_RECONCILIATION' | 'RESUME_BLOCKED' | 'RESUME_UNSUPPORTED';
+  canResume: boolean;
+  reasons: string[];
+  recommendedStrategy: string;
+  projectRoot: string;
+  preservedDeliverables: Array<{
+    path: string;
+    size: number;
+    mtime: number;
+    sha256?: string;
+  }>;
+  pendingCriteria: any[];
+  latestCheckpoint?: TaskCheckpointRecord | null;
+  latestAttempt?: ExecutionAttemptRecord | null;
+}
+
+export interface ResumePreviewResult {
+  success: boolean;
+  taskId: string;
+  eligibility: string;
+  checkpointId?: string | null;
+  projectRoot: string;
+  recommendedStrategy: string;
+  preservedDeliverables: Array<{
+    path: string;
+    size: number;
+    mtime: number;
+  }>;
+  pendingCriteria: any[];
+  budget: {
+    category: string;
+    planningTimeoutMs: number;
+    workerTimeoutMs: number;
+    workerSoftDeadlineMs: number;
+    noProgressTimeoutMs: number;
+    softExtensionMs: number;
+    maxSoftExtensions: number;
+    verificationTimeoutMs: number;
+    testTimeoutMs: number;
+  };
+  confirmationToken: string;
+  confirmationExpiresAt: string;
+  instructions: string;
+}
+
+export async function fetchTaskAttempts(taskId: string): Promise<{
+  taskId: string;
+  count: number;
+  attempts: ExecutionAttemptRecord[];
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/attempts`);
+  if (!res.ok) throw new Error('Failed to load task attempts.');
+  return res.json();
+}
+
+export async function fetchTaskCheckpoints(taskId: string): Promise<{
+  taskId: string;
+  count: number;
+  checkpoints: TaskCheckpointRecord[];
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/checkpoints`);
+  if (!res.ok) throw new Error('Failed to load task checkpoints.');
+  return res.json();
+}
+
+export async function fetchLatestCheckpoint(taskId: string): Promise<{
+  taskId: string;
+  checkpoint: TaskCheckpointRecord | null;
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/checkpoints/latest`);
+  if (!res.ok) throw new Error('Failed to load latest checkpoint.');
+  return res.json();
+}
+
+export async function fetchResumeEligibility(taskId: string): Promise<{
+  taskId: string;
+  evaluation: ResumeEligibilityResult;
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/resume-eligibility`);
+  if (!res.ok) throw new Error('Failed to load resume eligibility.');
+  return res.json();
+}
+
+export async function previewResume(
+  taskId: string,
+  params: {
+    force?: boolean;
+    timeouts?: Record<string, number>;
+  } = {}
+): Promise<ResumePreviewResult> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/resume/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to preview task resume.');
+  }
+  return res.json();
+}
+
+export async function confirmResume(
+  taskId: string,
+  token: string,
+  options: {
+    async?: boolean;
+    force?: boolean;
+  } = {}
+): Promise<{
+  success: boolean;
+  taskId: string;
+  attemptId: string;
+  attemptNumber: number;
+  status: string;
+  message?: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/resume/confirm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token, async: options.async !== false, force: options.force || false })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to confirm task resume.');
+  }
+  return res.json();
+}
+
+export async function cancelResume(taskId: string): Promise<{
+  success: boolean;
+  taskId: string;
+  message: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/resume/cancel`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({})
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to cancel resume.');
+  }
+  return res.json();
+}
+
 
