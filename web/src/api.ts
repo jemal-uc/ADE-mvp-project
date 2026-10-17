@@ -170,9 +170,40 @@ export interface AgentInfo {
   } | null;
 }
 
+export interface AuthorizedRoot {
+  id: string;
+  name: string;
+  canonicalPath: string;
+  status: 'ACTIVE' | 'REVOKED' | string;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+  exists?: boolean;
+  workspaceCount?: number;
+}
+
+export interface WorkspaceValidationResult {
+  valid: boolean;
+  canonicalPath?: string;
+  name?: string;
+  isGitRepo?: boolean;
+  exists?: boolean;
+  isWritable?: boolean;
+  authorizedRoot?: {
+    id: string;
+    name: string;
+    canonicalPath: string;
+  } | null;
+  error?: string;
+  code?: string;
+  suggestedRemediation?: string;
+}
+
 export interface WorkspaceInfo {
   name: string;
   path: string;
+  rootId?: string;
+  rootName?: string;
   isGitRepo: boolean;
   hasPackageJson: boolean;
   packageInfo?: {
@@ -354,22 +385,86 @@ export async function updateAgentRoles(roles: Record<string, string>): Promise<{
   return res.json();
 }
 
-export async function fetchWorkspaces(): Promise<{
+export async function fetchAuthorizedRoots(): Promise<{
+  success: boolean;
+  defaultRootId: string | null;
+  roots: AuthorizedRoot[];
+}> {
+  const res = await fetch('/api/workspaces/roots');
+  if (!res.ok) throw new Error('Failed to fetch authorized workspace roots.');
+  return res.json();
+}
+
+export async function addAuthorizedRoot(payload: {
+  path: string;
+  name?: string;
+  isDefault?: boolean;
+}): Promise<{
+  success: boolean;
+  root: AuthorizedRoot;
+  message: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/workspaces/roots', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || data.error || 'Failed to authorize workspace root.');
+  }
+  return data;
+}
+
+export async function removeAuthorizedRoot(id: string): Promise<{
+  success: boolean;
+  message: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/workspaces/roots/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers,
+    body: JSON.stringify({})
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || data.error || 'Failed to revoke workspace root.');
+  }
+  return data;
+}
+
+export async function setDefaultAuthorizedRoot(id: string): Promise<{
+  success: boolean;
+  root: AuthorizedRoot;
+  message: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/workspaces/roots/${encodeURIComponent(id)}/default`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({})
+  });
+  const data = await res.json();
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || data.error || 'Failed to set default workspace root.');
+  }
+  return data;
+}
+
+export async function fetchWorkspaces(rootId?: string): Promise<{
   sandboxRoot: string;
+  defaultRootId?: string | null;
+  roots?: AuthorizedRoot[];
   workspaces: WorkspaceInfo[];
 }> {
-  const res = await fetch('/api/workspaces');
+  const url = rootId ? `/api/workspaces?rootId=${encodeURIComponent(rootId)}` : '/api/workspaces';
+  const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch workspaces.');
   return res.json();
 }
 
-export async function validateWorkspace(workspacePath: string): Promise<{
-  valid: boolean;
-  canonicalPath?: string;
-  isGitRepo?: boolean;
-  name?: string;
-  error?: string;
-}> {
+export async function validateWorkspace(workspacePath: string): Promise<WorkspaceValidationResult> {
   const headers = await getHeaders();
   const res = await fetch('/api/workspaces/validate', {
     method: 'POST',

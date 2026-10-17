@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
-import type { WorkspaceInfo, AgentInfo } from '../api';
-import { submitTask, validateWorkspace } from '../api';
+import React, { useState, useEffect, useRef } from 'react';
+import type { WorkspaceInfo, AgentInfo, AuthorizedRoot, WorkspaceValidationResult } from '../api';
+import { submitTask, validateWorkspace, fetchAuthorizedRoots, fetchWorkspaces } from '../api';
 
 interface NewTaskViewProps {
   workspaces: WorkspaceInfo[];
@@ -9,19 +9,25 @@ interface NewTaskViewProps {
   roles: Record<string, string>;
   onTaskCreated: (taskId: string) => void;
   onCancel: () => void;
+  onNavigate?: (view: string) => void;
 }
 
 export const NewTaskView: React.FC<NewTaskViewProps> = ({
-  workspaces,
-  sandboxRoot,
+  workspaces: initialWorkspaces,
+  sandboxRoot: _sandboxRoot,
   roles,
   onTaskCreated,
-  onCancel
+  onCancel,
+  onNavigate
 }) => {
-  const [selectedWorkspace, setSelectedWorkspace] = useState<string>(
-    workspaces.length > 0 ? workspaces[0].path : ''
-  );
+  const [roots, setRoots] = useState<AuthorizedRoot[]>([]);
+  const [selectedRootId, setSelectedRootId] = useState<string>('');
+  const [rootWorkspaces, setRootWorkspaces] = useState<WorkspaceInfo[]>(initialWorkspaces);
+  const [selectedWorkspace, setSelectedWorkspace] = useState<string>('');
+  const [subfolderInput, setSubfolderInput] = useState<string>('');
   const [customPath, setCustomPath] = useState<string>('');
+  const [pathMode, setPathMode] = useState<'existing' | 'subfolder' | 'custom'>('existing');
+
   const [prompt, setPrompt] = useState<string>('');
   const [testCmd, setTestCmd] = useState<string>('npm test');
   const [workerTimeoutSec, setWorkerTimeoutSec] = useState<number>(180);
@@ -29,24 +35,95 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [validationStatus, setValidationStatus] = useState<{
-    valid?: boolean;
-    error?: string;
-  }>({});
+  const [validationStatus, setValidationStatus] = useState<WorkspaceValidationResult | null>(null);
+  const [isValidating, setIsValidating] = useState<boolean>(false);
 
-  const activePath = customPath.trim() ? customPath.trim() : selectedWorkspace;
+  const folderPickerRef = useRef<HTMLInputElement>(null);
 
+  // Load authorized roots on mount
   useEffect(() => {
-    if (activePath) {
-      validateWorkspace(activePath).then((res) => {
-        setValidationStatus({ valid: res.valid, error: res.error });
-      });
+    fetchAuthorizedRoots()
+      .then((res) => {
+        if (res.success && res.roots.length > 0) {
+          setRoots(res.roots);
+          const defaultRoot = res.roots.find((r) => r.isDefault) || res.roots[0];
+          setSelectedRootId(defaultRoot.id);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // When selected root changes, load workspaces for that root
+  useEffect(() => {
+    if (selectedRootId) {
+      fetchWorkspaces(selectedRootId)
+        .then((res) => {
+          setRootWorkspaces(res.workspaces || []);
+          if (res.workspaces && res.workspaces.length > 0) {
+            setSelectedWorkspace(res.workspaces[0].path);
+          } else {
+            setSelectedWorkspace('');
+            // If no existing subfolder, switch to subfolder mode
+            setPathMode('subfolder');
+          }
+        })
+        .catch(() => {});
     }
+  }, [selectedRootId]);
+
+  // Derive active workspace path based on selected mode
+  const currentRoot = roots.find((r) => r.id === selectedRootId);
+  let activePath = '';
+
+  if (pathMode === 'custom') {
+    activePath = customPath.trim();
+  } else if (pathMode === 'subfolder' && currentRoot) {
+    const cleanSub = subfolderInput.trim().replace(/^[/\\]+/, '');
+    activePath = cleanSub ? `${currentRoot.canonicalPath}\\${cleanSub}` : currentRoot.canonicalPath;
+  } else {
+    activePath = selectedWorkspace || (currentRoot ? currentRoot.canonicalPath : '');
+  }
+
+  // Validate active path against backend
+  useEffect(() => {
+    if (!activePath) {
+      setValidationStatus(null);
+      return;
+    }
+
+    setIsValidating(true);
+    const timer = setTimeout(() => {
+      validateWorkspace(activePath)
+        .then((res) => {
+          setValidationStatus(res);
+        })
+        .catch((err) => {
+          setValidationStatus({
+            valid: false,
+            error: err.message || 'Validation request failed.'
+          });
+        })
+        .finally(() => setIsValidating(false));
+    }, 200);
+
+    return () => clearTimeout(timer);
   }, [activePath]);
 
   const handleApplyTemplate = (tpl: string, cmd = 'npm test') => {
     setPrompt(tpl);
     setTestCmd(cmd);
+  };
+
+  const handleFolderPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      // In Chromium / Electron browsers, files[0].path exposes full host path
+      const file = e.target.files[0] as any;
+      const pickedPath = file.path || file.webkitRelativePath;
+      if (pickedPath) {
+        setPathMode('custom');
+        setCustomPath(pickedPath);
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -59,7 +136,7 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
       setErrorMsg('Please select or specify a workspace directory.');
       return;
     }
-    if (validationStatus.valid === false) {
+    if (validationStatus && !validationStatus.valid) {
       setErrorMsg(`Cannot submit: ${validationStatus.error}`);
       return;
     }
@@ -91,12 +168,12 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
   };
 
   return (
-    <div style={{ maxWidth: '850px', margin: '0 auto' }}>
+    <div style={{ maxWidth: '850px', margin: '0 auto', paddingBottom: '3rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
         <div>
           <h1 style={{ fontSize: '1.5rem', color: '#fff', fontWeight: 700 }}>Formulate New Orchestration Task</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-            Coordinate OpenAI Codex and Google Antigravity across planning, implementation, testing, and QA review.
+            Coordinate OpenAI Codex and Google Antigravity across multi-root authorized workspaces.
           </p>
         </div>
         <button className="btn btn-secondary" onClick={onCancel}>
@@ -119,51 +196,209 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
       )}
 
       <form onSubmit={handleSubmit} className="card" style={{ padding: '2rem' }}>
-        <div className="form-group">
-          <label>Target Workspace (Sandbox Enforced)</label>
-          <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.5rem' }}>
+        {/* Workspace Root & Target Selection */}
+        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+            <label style={{ margin: 0, fontWeight: 600 }}>Target Workspace & Authorized Root</label>
+            {onNavigate && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.75rem', padding: '0.2rem 0.5rem' }}
+                onClick={() => onNavigate('settings')}
+              >
+                ⚙ Manage Workspace Roots
+              </button>
+            )}
+          </div>
+
+          {/* Root Selector */}
+          <div style={{ marginBottom: '0.85rem' }}>
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', display: 'block', marginBottom: '0.35rem' }}>
+              Authorized Workspace Root:
+            </span>
             <select
-              value={selectedWorkspace}
+              value={selectedRootId}
               onChange={(e) => {
-                setSelectedWorkspace(e.target.value);
+                setSelectedRootId(e.target.value);
+                setSubfolderInput('');
                 setCustomPath('');
               }}
-              style={{ flex: 1 }}
+              style={{ width: '100%', fontSize: '0.88rem' }}
             >
-              {workspaces.map((w) => (
-                <option key={w.path} value={w.path}>
-                  {w.name} {w.isGitRepo ? '(Git Repo)' : ''} — {w.path}
+              {roots.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} {r.isDefault ? '⭐ [Default]' : ''} — {r.canonicalPath}
                 </option>
               ))}
             </select>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Or custom path:</span>
-            <input
-              type="text"
-              placeholder={`e.g. ${sandboxRoot}\\my-test-app`}
-              value={customPath}
-              onChange={(e) => setCustomPath(e.target.value)}
-              style={{ flex: 1, fontSize: '0.85rem', padding: '0.4rem 0.6rem' }}
-            />
+          {/* Path Mode Radio Buttons */}
+          <div style={{ display: 'flex', gap: '1.25rem', marginBottom: '0.75rem', fontSize: '0.85rem' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', color: pathMode === 'existing' ? '#60a5fa' : 'var(--text-secondary)' }}>
+              <input
+                type="radio"
+                name="pathMode"
+                checked={pathMode === 'existing'}
+                onChange={() => setPathMode('existing')}
+              />
+              Select Existing Project ({rootWorkspaces.length})
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', color: pathMode === 'subfolder' ? '#60a5fa' : 'var(--text-secondary)' }}>
+              <input
+                type="radio"
+                name="pathMode"
+                checked={pathMode === 'subfolder'}
+                onChange={() => setPathMode('subfolder')}
+              />
+              Create / Target Subdirectory
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', color: pathMode === 'custom' ? '#60a5fa' : 'var(--text-secondary)' }}>
+              <input
+                type="radio"
+                name="pathMode"
+                checked={pathMode === 'custom'}
+                onChange={() => setPathMode('custom')}
+              />
+              Enter Full Custom Path
+            </label>
           </div>
 
-          {validationStatus.valid !== undefined && (
-            <div style={{ marginTop: '0.5rem', fontSize: '0.8rem' }}>
-              {validationStatus.valid ? (
-                <span style={{ color: 'var(--status-success)' }}>
-                  ✓ Path validated within authorized sandbox root: <code>{activePath}</code>
-                </span>
+          {/* Mode 1: Existing Workspace Dropdown */}
+          {pathMode === 'existing' && (
+            <div>
+              {rootWorkspaces.length > 0 ? (
+                <select
+                  value={selectedWorkspace}
+                  onChange={(e) => setSelectedWorkspace(e.target.value)}
+                  style={{ width: '100%', fontSize: '0.88rem' }}
+                >
+                  {rootWorkspaces.map((w) => (
+                    <option key={w.path} value={w.path}>
+                      {w.name} {w.isGitRepo ? '(Git Repo)' : ''} — {w.path}
+                    </option>
+                  ))}
+                </select>
               ) : (
-                <span style={{ color: 'var(--status-error)' }}>
-                  ✗ Security violation: {validationStatus.error}
-                </span>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
+                  No existing subdirectories found under this root. Switch to "Create / Target Subdirectory" or "Enter Full Custom Path" below.
+                </div>
               )}
             </div>
           )}
+
+          {/* Mode 2: Subfolder Input */}
+          {pathMode === 'subfolder' && currentRoot && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                <code>{currentRoot.canonicalPath}\</code>
+              </span>
+              <input
+                type="text"
+                placeholder="e.g. personal-finance-tracker or TEST1"
+                value={subfolderInput}
+                onChange={(e) => setSubfolderInput(e.target.value)}
+                style={{ flex: 1, fontSize: '0.85rem' }}
+              />
+            </div>
+          )}
+
+          {/* Mode 3: Custom Path with Folder Picker */}
+          {pathMode === 'custom' && (
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+              <input
+                type="text"
+                placeholder="e.g. C:\Users\berto\Downloads\Portofolio\TES SEMUA AGEN\ADE\TEST1"
+                value={customPath}
+                onChange={(e) => setCustomPath(e.target.value)}
+                style={{ flex: 1, fontSize: '0.85rem' }}
+              />
+              {/* Native folder picker input */}
+              <input
+                type="file"
+                // @ts-ignore
+                webkitdirectory=""
+                directory=""
+                style={{ display: 'none' }}
+                ref={folderPickerRef}
+                onChange={handleFolderPicked}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem', whiteSpace: 'nowrap' }}
+                onClick={() => folderPickerRef.current?.click()}
+                title="Browse folder via system dialog"
+              >
+                📁 Browse...
+              </button>
+            </div>
+          )}
+
+          {/* Live Validation Feedback */}
+          <div style={{ marginTop: '0.75rem' }}>
+            {isValidating ? (
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                Validating workspace path against authorized roots...
+              </span>
+            ) : validationStatus ? (
+              validationStatus.valid ? (
+                <div style={{
+                  padding: '0.6rem 0.85rem',
+                  backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                  borderRadius: '6px',
+                  fontSize: '0.82rem',
+                  color: '#34d399'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontWeight: 600 }}>
+                    <span>✓</span> Validated within authorized root: "{validationStatus.authorizedRoot?.name}"
+                  </div>
+                  <div style={{ marginTop: '0.25rem', color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
+                    Canonical: <code>{validationStatus.canonicalPath}</code>
+                    {validationStatus.isGitRepo && ' • Git Repository'}
+                    {validationStatus.isWritable && ' • Writable'}
+                  </div>
+                </div>
+              ) : (
+                <div style={{
+                  padding: '0.75rem 1rem',
+                  backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                  borderRadius: '6px',
+                  fontSize: '0.82rem',
+                  color: '#f87171'
+                }}>
+                  <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <span>✗</span> Unauthorized Workspace: {validationStatus.error}
+                  </div>
+                  {validationStatus.suggestedRemediation && (
+                    <div style={{ marginTop: '0.35rem', color: 'var(--text-secondary)' }}>
+                      {validationStatus.suggestedRemediation}
+                    </div>
+                  )}
+                  {onNavigate && (
+                    <div style={{ marginTop: '0.5rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
+                        onClick={() => onNavigate('settings')}
+                      >
+                        ⚙ Authorize Root in Settings
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            ) : null}
+          </div>
         </div>
 
+        {/* Task Prompt */}
         <div className="form-group">
           <label>Task Prompt & Technical Directives</label>
           <textarea
@@ -202,9 +437,23 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
             >
               Math Geometry Helper
             </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ fontSize: '0.75rem', padding: '0.2rem 0.6rem' }}
+              onClick={() =>
+                handleApplyTemplate(
+                  'Create a Personal Finance Tracker application with FastAPI backend, React + TypeScript frontend, and SQLite database for tracking income, expenses, and monthly budgets.',
+                  ''
+                )
+              }
+            >
+              Personal Finance Tracker (Fullstack)
+            </button>
           </div>
         </div>
 
+        {/* Execution Options */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.25rem' }}>
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label>Worker Timeout Deadline</label>
@@ -218,79 +467,43 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
               <option value={480}>480s (Large File / Full Module)</option>
               <option value={600}>600s (Max Bounded)</option>
             </select>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              Hard deadline for Google Antigravity. Bounded between 30s and 600s.
-            </div>
           </div>
 
           <div className="form-group" style={{ marginBottom: 0 }}>
-            <label>Max Revision Rounds</label>
+            <label>Max QA Revision Rounds</label>
             <select
               value={maxRevisions}
               onChange={(e) => setMaxRevisions(Number(e.target.value))}
             >
-              <option value={1}>1 Round (No Revisions)</option>
-              <option value={2}>2 Rounds (Standard Default)</option>
-              <option value={3}>3 Rounds (Iterative Refinement)</option>
-              <option value={4}>4 Rounds</option>
-              <option value={5}>5 Rounds (Max Allowed)</option>
+              <option value={1}>1 revision round</option>
+              <option value={2}>2 revision rounds (Recommended)</option>
+              <option value={3}>3 revision rounds</option>
+              <option value={4}>4 revision rounds</option>
+              <option value={5}>5 revision rounds (Maximum)</option>
             </select>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-              Max cycles of rejection by QA before escalating to human review.
-            </div>
           </div>
         </div>
 
-        <div className="form-group">
-          <label>Automated Test Command (Optional)</label>
+        <div className="form-group" style={{ marginBottom: '1.5rem' }}>
+          <label>Automated Verification Test Command (Optional)</label>
           <input
             type="text"
-            placeholder="e.g. npm test or node --test"
+            placeholder="e.g. npm test, pytest tests/, cargo test (leave empty to use Profile Adapter)"
             value={testCmd}
             onChange={(e) => setTestCmd(e.target.value)}
           />
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-            Executed locally by orchestrator upon completion of worker edits. Test output is automatically forwarded to the reviewer.
-          </div>
         </div>
 
-        <div style={{
-          backgroundColor: 'var(--bg-secondary)',
-          padding: '1rem',
-          borderRadius: '8px',
-          border: '1px solid var(--border-subtle)',
-          marginBottom: '1.5rem'
-        }}>
-          <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
-            Execution Agents Topology
-          </div>
-          <div style={{ display: 'flex', gap: '1.5rem', fontSize: '0.85rem' }}>
-            <div>
-              <span style={{ color: 'var(--text-muted)' }}>Analyst:</span>{' '}
-              <strong>{roles.analyst || 'OpenAI Codex'}</strong>
-            </div>
-            <div>
-              <span style={{ color: 'var(--text-muted)' }}>Worker:</span>{' '}
-              <strong style={{ color: '#6ee7b7' }}>{roles.implementer || 'Google Antigravity'}</strong>
-            </div>
-            <div>
-              <span style={{ color: 'var(--text-muted)' }}>QA Reviewer:</span>{' '}
-              <strong>{roles.reviewer || 'OpenAI Codex'}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem' }}>
-          <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={submitting}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+          <button type="button" className="btn btn-secondary" onClick={onCancel}>
             Cancel
           </button>
           <button
             type="submit"
             className="btn btn-primary"
-            style={{ minWidth: '160px' }}
-            disabled={submitting || validationStatus.valid === false}
+            disabled={submitting || (validationStatus !== null && !validationStatus.valid)}
           >
-            {submitting ? 'Submitting...' : '🚀 Launch Task'}
+            {submitting ? 'Submitting Task...' : 'Launch Multi-Agent Task'}
           </button>
         </div>
       </form>

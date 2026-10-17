@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ALLOWED_SANDBOX_ROOT } = require('./config');
+const { defaultWorkspaceRegistry, WorkspaceRegistry, isPathContained } = require('./workspace-registry');
 
 class SecurityError extends Error {
   constructor(message, code = 'SECURITY_VIOLATION') {
@@ -16,50 +17,15 @@ class SecurityError extends Error {
 }
 
 /**
- * Validates that a workspace path is strictly contained within ALLOWED_SANDBOX_ROOT.
+ * Validates that a workspace path is strictly contained within at least one authorized workspace root.
  * Resolves NTFS junctions, directory symlinks, traversal dots, and case differences.
+ * Uses centralized Workspace Registry (Phase 10.9.1).
+ *
  * @param {string} workspacePath
  * @returns {string} canonical physical workspace path
  */
 function validateWorkspace(workspacePath) {
-  if (!workspacePath || typeof workspacePath !== 'string') {
-    throw new SecurityError('Workspace path must be a non-empty string.', 'INVALID_WORKSPACE_PATH');
-  }
-
-  const resolved = path.resolve(workspacePath);
-  if (!fs.existsSync(resolved)) {
-    throw new SecurityError(`Workspace path does not exist: "${resolved}"`, 'WORKSPACE_NOT_FOUND');
-  }
-
-  // Resolve real physical paths (resolving any junctions, reparse points, or symlinks)
-  let realWorkspace;
-  let realSandboxRoot;
-  try {
-    realWorkspace = fs.realpathSync.native(resolved);
-  } catch (err) {
-    throw new SecurityError(`Failed to resolve real path for workspace "${resolved}": ${err.message}`, 'REALPATH_ERROR');
-  }
-
-  try {
-    realSandboxRoot = fs.realpathSync.native(ALLOWED_SANDBOX_ROOT);
-  } catch (err) {
-    throw new SecurityError(`Failed to resolve real path for sandbox root "${ALLOWED_SANDBOX_ROOT}": ${err.message}`, 'REALPATH_ERROR');
-  }
-
-  const normWorkspace = path.normalize(realWorkspace).toLowerCase();
-  const normRoot = path.normalize(realSandboxRoot).toLowerCase();
-
-  const isSubdir = normWorkspace.startsWith(normRoot + path.sep);
-  const isExact = normWorkspace === normRoot;
-
-  if (!isSubdir && !isExact) {
-    throw new SecurityError(
-      `SECURITY BOUNDARY VIOLATION: Workspace "${resolved}" (real: "${realWorkspace}") resolves outside authorized sandbox root "${realSandboxRoot}".`,
-      'WORKSPACE_BOUNDARY_ESCAPED'
-    );
-  }
-
-  return realWorkspace;
+  return defaultWorkspaceRegistry.validateWorkspace(workspacePath);
 }
 
 /**
@@ -169,5 +135,8 @@ module.exports = {
   validateWorkspace,
   validateTargetPath,
   redactSecrets,
-  validateGitSafety
+  validateGitSafety,
+  defaultWorkspaceRegistry,
+  WorkspaceRegistry,
+  isPathContained
 };

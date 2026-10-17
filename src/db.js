@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
+const { ALLOWED_SANDBOX_ROOT } = require('./config');
 
 let instance = null;
 
@@ -137,6 +138,16 @@ function getDb(dbPath = null) {
       FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS authorized_workspace_roots (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      canonical_path TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at);
     CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
@@ -145,10 +156,23 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_agent_events_task ON inter_agent_events(task_id);
     CREATE INDEX IF NOT EXISTS idx_agent_events_time ON inter_agent_events(timestamp);
     CREATE INDEX IF NOT EXISTS idx_artifacts_task ON task_artifacts(task_id);
+    CREATE INDEX IF NOT EXISTS idx_workspace_roots_status ON authorized_workspace_roots(status);
   `);
 
-    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4)
+    // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4 / 10.9.1)
   try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS authorized_workspace_roots (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        canonical_path TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workspace_roots_status ON authorized_workspace_roots(status);
+    `);
     const taskCols = db.prepare('PRAGMA table_info(tasks)').all().map(c => c.name);
     if (!taskCols.includes('contract_json')) {
       db.exec("ALTER TABLE tasks ADD COLUMN contract_json TEXT");
@@ -282,6 +306,27 @@ function getDb(dbPath = null) {
       now
     );
   }
+
+  // Seed default workspace root if not present (Phase 10.9.1)
+  try {
+    const existingRoots = db.prepare('SELECT COUNT(*) as count FROM authorized_workspace_roots').get();
+    if (existingRoots.count === 0) {
+      const now = new Date().toISOString();
+      let canonicalSandbox = ALLOWED_SANDBOX_ROOT;
+      try {
+        if (!fs.existsSync(ALLOWED_SANDBOX_ROOT)) {
+          fs.mkdirSync(ALLOWED_SANDBOX_ROOT, { recursive: true });
+        }
+        canonicalSandbox = fs.realpathSync.native(ALLOWED_SANDBOX_ROOT);
+      } catch {
+        canonicalSandbox = path.resolve(ALLOWED_SANDBOX_ROOT);
+      }
+      db.prepare(`
+        INSERT INTO authorized_workspace_roots (id, name, canonical_path, status, is_default, created_at, updated_at)
+        VALUES (?, ?, ?, 'ACTIVE', 1, ?, ?)
+      `).run('ROOT-DEFAULT-SANDBOX', 'Default Sandbox', canonicalSandbox, now, now);
+    }
+  } catch {}
 
   instance = db;
   return db;
@@ -1278,6 +1323,133 @@ function listTaskArtifacts(taskId, db = null) {
   }));
 }
 
+// -----------------------------------------------------------------------------
+// Authorized Workspace Roots (Phase 10.9.1)
+// -----------------------------------------------------------------------------
+
+function listAuthorizedRoots(includeRevoked = false, db = null) {
+  const activeDb = db || getDb();
+  const query = includeRevoked
+    ? 'SELECT * FROM authorized_workspace_roots ORDER BY is_default DESC, created_at ASC'
+    : "SELECT * FROM authorized_workspace_roots WHERE status = 'ACTIVE' ORDER BY is_default DESC, created_at ASC";
+  const rows = activeDb.prepare(query).all();
+  return rows.map(r => ({
+    id: r.id,
+    name: r.name,
+    canonicalPath: r.canonical_path,
+    status: r.status,
+    isDefault: Boolean(r.is_default),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  }));
+}
+
+function getAuthorizedRootById(id, db = null) {
+  const activeDb = db || getDb();
+  const r = activeDb.prepare('SELECT * FROM authorized_workspace_roots WHERE id = ?').get(id);
+  if (!r) return null;
+  return {
+    id: r.id,
+    name: r.name,
+    canonicalPath: r.canonical_path,
+    status: r.status,
+    isDefault: Boolean(r.is_default),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  };
+}
+
+function getAuthorizedRootByPath(canonicalPath, db = null) {
+  const activeDb = db || getDb();
+  const norm = path.normalize(canonicalPath).toLowerCase();
+  const rows = activeDb.prepare('SELECT * FROM authorized_workspace_roots').all();
+  const match = rows.find(r => path.normalize(r.canonical_path).toLowerCase() === norm);
+  if (!match) return null;
+  return {
+    id: match.id,
+    name: match.name,
+    canonicalPath: match.canonical_path,
+    status: match.status,
+    isDefault: Boolean(match.is_default),
+    createdAt: match.created_at,
+    updatedAt: match.updated_at
+  };
+}
+
+function insertAuthorizedRoot({ id, name, canonicalPath, status = 'ACTIVE', isDefault = false }, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  if (isDefault) {
+    activeDb.exec('UPDATE authorized_workspace_roots SET is_default = 0');
+  }
+  const rootId = id || `ROOT-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  activeDb.prepare(`
+    INSERT INTO authorized_workspace_roots (id, name, canonical_path, status, is_default, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(rootId, name, canonicalPath, status, isDefault ? 1 : 0, now, now);
+  return getAuthorizedRootById(rootId, activeDb);
+}
+
+function updateAuthorizedRoot(id, updates = {}, db = null) {
+  const activeDb = db || getDb();
+  const existing = getAuthorizedRootById(id, activeDb);
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  if (updates.isDefault) {
+    activeDb.exec('UPDATE authorized_workspace_roots SET is_default = 0');
+  }
+
+  const newName = updates.name !== undefined ? updates.name : existing.name;
+  const newStatus = updates.status !== undefined ? updates.status : existing.status;
+  const newDefault = updates.isDefault !== undefined ? (updates.isDefault ? 1 : 0) : (existing.isDefault ? 1 : 0);
+  const newCanonical = updates.canonicalPath !== undefined ? updates.canonicalPath : existing.canonicalPath;
+
+  activeDb.prepare(`
+    UPDATE authorized_workspace_roots
+    SET name = ?, canonical_path = ?, status = ?, is_default = ?, updated_at = ?
+    WHERE id = ?
+  `).run(newName, newCanonical, newStatus, newDefault, now, id);
+
+  return getAuthorizedRootById(id, activeDb);
+}
+
+function deleteAuthorizedRoot(id, db = null) {
+  const activeDb = db || getDb();
+  const root = getAuthorizedRootById(id, activeDb);
+  if (!root) return false;
+  activeDb.prepare('DELETE FROM authorized_workspace_roots WHERE id = ?').run(id);
+  return true;
+}
+
+function setDefaultAuthorizedRoot(id, db = null) {
+  const activeDb = db || getDb();
+  const root = getAuthorizedRootById(id, activeDb);
+  if (!root) return null;
+  activeDb.exec('UPDATE authorized_workspace_roots SET is_default = 0');
+  activeDb.prepare("UPDATE authorized_workspace_roots SET is_default = 1, status = 'ACTIVE' WHERE id = ?").run(id);
+  return getAuthorizedRootById(id, activeDb);
+}
+
+function hasActiveTasksInPath(rootCanonicalPath, db = null) {
+  const activeDb = db || getDb();
+  const nonTerminal = ['QUEUED', 'PLANNING', 'IMPLEMENTING', 'VERIFYING', 'TESTING', 'REVIEWING', 'REVISING'];
+  const placeholders = nonTerminal.map(() => '?').join(',');
+  const query = `SELECT workspace FROM tasks WHERE status IN (${placeholders})`;
+  const rows = activeDb.prepare(query).all(...nonTerminal);
+  const normRoot = path.normalize(rootCanonicalPath).toLowerCase();
+  const rootPrefix = normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep;
+
+  for (const row of rows) {
+    if (!row.workspace) continue;
+    const normWs = path.normalize(row.workspace).toLowerCase();
+    if (normWs === normRoot || normWs.startsWith(rootPrefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 module.exports = {
   getDb,
   recoverInterruptedTasks,
@@ -1313,5 +1485,14 @@ module.exports = {
   // Artifacts
   saveTaskArtifact,
   getTaskArtifact,
-  listTaskArtifacts
+  listTaskArtifacts,
+  // Authorized Workspace Roots (Phase 10.9.1)
+  listAuthorizedRoots,
+  getAuthorizedRootById,
+  getAuthorizedRootByPath,
+  insertAuthorizedRoot,
+  updateAuthorizedRoot,
+  deleteAuthorizedRoot,
+  setDefaultAuthorizedRoot,
+  hasActiveTasksInPath
 };

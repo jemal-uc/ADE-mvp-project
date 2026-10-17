@@ -221,6 +221,7 @@ export function App() {
                 roles={roles}
                 onTaskCreated={handleTaskCreated}
                 onCancel={() => setCurrentView('dashboard')}
+                onNavigate={handleNavigate}
               />
             )}
 
