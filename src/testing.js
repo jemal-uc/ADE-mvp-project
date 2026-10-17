@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { runProcess } = require('./process');
 const { redactSecrets } = require('./security');
+const { createValidationRecord, VALIDATION_STATUSES } = require('./evidence-manifest');
 
 const TEST_STATUSES = {
   TEST_PASSED: 'TEST_PASSED',
@@ -72,6 +73,15 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
 
     const passed = result.code === 0;
     const rawOut = (result.stdout + '\n' + result.stderr).trim();
+    const valRec = createValidationRecord({
+      status: passed ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.FAILED_ASSERTION,
+      exitCode: result.code,
+      output: rawOut,
+      command: cmd,
+      toolchain: 'custom',
+      projectProfile: options.projectProfile || 'custom',
+      durationMs: result.durationMs
+    });
     return {
       status: passed ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
       passed,
@@ -79,7 +89,8 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
       exitCode: result.code,
       durationMs: result.durationMs,
       output: redactSecrets(rawOut),
-      strategy: 'explicit_command'
+      strategy: 'explicit_command',
+      validationRecord: valRec
     };
   }
 
@@ -103,6 +114,15 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
 
       const passed = result.code === 0;
       const rawOut = (result.stdout + '\n' + result.stderr).trim();
+      const valRec = createValidationRecord({
+        status: passed ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.FAILED_ASSERTION,
+        exitCode: result.code,
+        output: rawOut,
+        command: 'python -m unittest discover',
+        toolchain: 'python',
+        projectProfile: 'python-cli',
+        durationMs: result.durationMs
+      });
       return {
         status: passed ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
         passed,
@@ -110,7 +130,8 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
         exitCode: result.code,
         durationMs: result.durationMs,
         output: redactSecrets(rawOut),
-        strategy: 'python_unittest'
+        strategy: 'python_unittest',
+        validationRecord: valRec
       };
     } else {
       // Syntax & Compilation Verification for each target Python file
@@ -141,6 +162,16 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
         }
       }
 
+      const valRec = createValidationRecord({
+        status: allPassed ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.BUILD_FAILED,
+        exitCode: allPassed ? 0 : 1,
+        output: compileResults.join('\n'),
+        command: `python -m py_compile ${pyFiles.join(' ')}`,
+        toolchain: 'python',
+        projectProfile: 'python-cli',
+        durationMs: 500
+      });
+
       return {
         status: allPassed ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
         passed: allPassed,
@@ -148,7 +179,8 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
         exitCode: allPassed ? 0 : 1,
         durationMs: 500,
         output: compileResults.join('\n'),
-        strategy: 'python_syntax_check'
+        strategy: 'python_syntax_check',
+        validationRecord: valRec
       };
     }
   }
@@ -163,6 +195,15 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
 
     const testScript = pkg?.scripts?.test;
     if (!testScript || isDefaultNpmTestScript(testScript)) {
+      const valRec = createValidationRecord({
+        status: VALIDATION_STATUSES.TEST_NOT_CONFIGURED,
+        exitCode: 0,
+        output: 'No automated test suite configured in package.json (no custom test script).',
+        command: 'none',
+        toolchain: 'node',
+        projectProfile: 'node-backend',
+        durationMs: 0
+      });
       return {
         status: TEST_STATUSES.TEST_NOT_CONFIGURED,
         passed: true,
@@ -170,7 +211,8 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
         exitCode: 0,
         durationMs: 0,
         output: 'No automated test suite configured in package.json (no custom test script).',
-        strategy: 'npm_not_configured'
+        strategy: 'npm_not_configured',
+        validationRecord: valRec
       };
     }
 
@@ -184,6 +226,15 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
 
     const passed = result.code === 0;
     const rawOut = (result.stdout + '\n' + result.stderr).trim();
+    const valRec = createValidationRecord({
+      status: passed ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.FAILED_ASSERTION,
+      exitCode: result.code,
+      output: rawOut,
+      command: 'npm test',
+      toolchain: 'node',
+      projectProfile: 'node-backend',
+      durationMs: result.durationMs
+    });
     return {
       status: passed ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
       passed,
@@ -191,11 +242,21 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
       exitCode: result.code,
       durationMs: result.durationMs,
       output: redactSecrets(rawOut),
-      strategy: 'npm_test'
+      strategy: 'npm_test',
+      validationRecord: valRec
     };
   }
 
   // C. Fallback: No automated tests configured
+  const valRec = createValidationRecord({
+    status: VALIDATION_STATUSES.TEST_NOT_CONFIGURED,
+    exitCode: 0,
+    output: 'No automated test framework detected for this workspace.',
+    command: 'none',
+    toolchain: 'generic',
+    projectProfile: 'generic-unknown',
+    durationMs: 0
+  });
   return {
     status: TEST_STATUSES.TEST_NOT_CONFIGURED,
     passed: true,
@@ -203,7 +264,8 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
     exitCode: 0,
     durationMs: 0,
     output: 'No automated test framework detected for this workspace.',
-    strategy: 'none'
+    strategy: 'none',
+    validationRecord: valRec
   };
 }
 
@@ -211,5 +273,7 @@ module.exports = {
   TEST_STATUSES,
   executeTestStrategy,
   isDefaultNpmTestScript,
-  findPythonTests
+  findPythonTests,
+  createValidationRecord,
+  VALIDATION_STATUSES
 };

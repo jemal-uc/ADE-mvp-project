@@ -65,6 +65,72 @@ export interface TaskRecord {
       evidence: string;
     }>;
   } | null;
+  projectIntelligence?: {
+    profileId: string;
+    profileName: string;
+    platform: string;
+    primaryLanguage: string;
+    buildSystem: string;
+    framework: string;
+    isMonorepo: boolean;
+    packagingFormat: string;
+    requiredToolchains: string[];
+    toolchainStatus: {
+      isCompatible: boolean;
+      missingToolchains: string[];
+    };
+    suggestedTestCommand?: string | null;
+  } | null;
+  evidenceManifest?: {
+    taskId: string;
+    revisionRound: number;
+    projectProfile: string;
+    summary: {
+      totalRequirements: number;
+      verifiedCount: number;
+      partiallyVerifiedCount: number;
+      unverifiedCount: number;
+      blockedCount: number;
+      overallCategory: string;
+      canApproveTechnically: boolean;
+      hasActionableCodeDefect: boolean;
+      hasInfrastructureBlocker: boolean;
+      remediationSummary?: string | null;
+    };
+    requirements: Array<{
+      requirementId: string;
+      description: string;
+      validationMethod: string;
+      observedResult?: string | null;
+      coverageStatus: string;
+      confidenceLimitations?: string | null;
+      responsibleValidator?: string | null;
+    }>;
+  } | null;
+  artifactManifest?: {
+    manifestId: string;
+    summary: {
+      totalArtifacts: number;
+      deliverablesCount: number;
+      totalBytes: number;
+      hasDeliverables: boolean;
+    };
+    artifacts: Array<{
+      artifactId: string;
+      fileName: string;
+      filePath: string;
+      sizeBytes: number;
+      sha256: string;
+      mimeType: string;
+      artifactType: string;
+      targetOs: string;
+      targetArch: string;
+      isDeliverable: boolean;
+      signingStatus: string;
+      verificationMethod: string;
+    }>;
+  } | null;
+  validationSummary?: any;
   events?: Array<{
     id: number;
     taskId: string;
@@ -640,5 +706,17 @@ export async function fetchTaskArtifacts(taskId: string): Promise<{
 export async function fetchTaskArtifact(taskId: string, artifactId: string): Promise<ArtifactDetail> {
   const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/artifacts/${encodeURIComponent(artifactId)}`);
   if (!res.ok) throw new Error('Failed to load artifact detail.');
+  return res.json();
+}
+
+export async function fetchEnvironmentCapabilities(): Promise<{ success: boolean; data: any }> {
+  const res = await fetch('/api/environment/capabilities');
+  if (!res.ok) throw new Error('Failed to load environment capabilities.');
+  return res.json();
+}
+
+export async function fetchProfiles(): Promise<{ success: boolean; data: any[] }> {
+  const res = await fetch('/api/profiles');
+  if (!res.ok) throw new Error('Failed to load project profiles.');
   return res.json();
 }

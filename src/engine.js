@@ -5,6 +5,7 @@
  * process tree cancellation, analyst verification gate, and QA-controlled revision loops.
  */
 
+const fs = require('fs');
 const EventEmitter = require('events');
 const path = require('path');
 const { execSync } = require('child_process');
@@ -17,8 +18,12 @@ const { defaultRegistry } = require('./registry');
 const { TASK_STATES, validateTransition, isTerminalState } = require('./state-machine');
 const { createContractFromPlan, TaskContractError } = require('./contract');
 const { takeWorkspaceSnapshot, evaluateScope, generateComprehensiveDiff } = require('./scope');
-const { executeTestStrategy, TEST_STATUSES } = require('./testing');
+const { executeTestStrategy, TEST_STATUSES, createValidationRecord, VALIDATION_STATUSES } = require('./testing');
 const { verifyTaskImplementation, VERIFICATION_VERDICTS } = require('./verification');
+const { EvidenceManifest, FAILURE_CATEGORIES } = require('./evidence-manifest');
+const { detectProjectIntelligence } = require('./project-intelligence');
+const { defaultValidationRouter, ArtifactManifest } = require('./validation');
+const { CapabilityRouter, defaultCapabilityRouter } = require('./routing');
 const {
   DEFAULT_PLANNING_TIMEOUT_MS,
   DEFAULT_WORKER_TIMEOUT_MS,
@@ -43,6 +48,7 @@ class OrchestrationEngine extends EventEmitter {
   constructor(registry = defaultRegistry) {
     super();
     this.registry = registry;
+    this.capabilityRouter = new CapabilityRouter(this.registry);
     this.activeExecutions = new Map(); // taskId -> { activePid, cancelToken, startTime }
   }
 
@@ -108,6 +114,11 @@ class OrchestrationEngine extends EventEmitter {
     const validated = this.validateTaskParams(params);
     const taskId = params.taskId || `TASK-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
+    let projectIntelligence = null;
+    try {
+      projectIntelligence = detectProjectIntelligence(validated.workspace);
+    } catch {}
+
     const taskRecord = {
       id: taskId,
       prompt: validated.taskPrompt,
@@ -117,7 +128,8 @@ class OrchestrationEngine extends EventEmitter {
       roles: validated.roles,
       timeouts: validated.timeouts,
       maxRevisions: validated.maxRevisions,
-      revisionCount: 0
+      revisionCount: 0,
+      projectIntelligence
     };
 
     upsertTask(taskRecord);
@@ -136,6 +148,20 @@ class OrchestrationEngine extends EventEmitter {
         payload: { prompt: validated.taskPrompt, roles: validated.roles },
         executionStage: TASK_STATES.QUEUED
       });
+
+      if (projectIntelligence) {
+        recordInterAgentEvent({
+          taskId,
+          eventType: EVENT_CLASSES.PROJECT_INTELLIGENCE,
+          senderAgentId: 'system',
+          senderRole: 'system',
+          recipientAgentId: 'all',
+          recipientRole: 'all',
+          message: `Project Intelligence detected profile "${projectIntelligence.profileName}" (${projectIntelligence.profileId}) for platform "${projectIntelligence.platform}". Compatible: ${projectIntelligence.toolchainStatus.isCompatible ? 'YES' : 'NO'}`,
+          payload: projectIntelligence,
+          executionStage: TASK_STATES.QUEUED
+        });
+      }
     } catch {}
     this.emit('taskCreated', { taskId, task: taskRecord });
 
@@ -336,7 +362,25 @@ class OrchestrationEngine extends EventEmitter {
 
     const logger = new AuditLogger(task.workspace, taskId);
     const timeouts = options.timeouts || task.timeouts || {};
-    const roles = task.roles || this.registry.getRoles();
+
+    // Phase 10.6 & 10.8: Project Intelligence and Capability-Aware Routing
+    let projectIntelligence = task.projectIntelligence;
+    if (!projectIntelligence) {
+      try {
+        projectIntelligence = detectProjectIntelligence(task.workspace);
+        upsertTask({ id: taskId, projectIntelligence });
+      } catch {}
+    }
+
+    const requestedRoles = task.roles || this.registry.getRoles();
+    const router = this.capabilityRouter || new CapabilityRouter(this.registry);
+    const routed = router.routeTask({
+      profileId: projectIntelligence?.profileId || 'generic-polyglot',
+      platform: projectIntelligence?.platform || null,
+      requestedRoles
+    });
+    const roles = routed.roles;
+
     const maxRevisions = options.maxRevisions !== undefined
       ? Number(options.maxRevisions)
       : (task.maxRevisions !== undefined ? Number(task.maxRevisions) : 2);
@@ -359,7 +403,7 @@ class OrchestrationEngine extends EventEmitter {
         recipientAgentId: analystAgent.id,
         recipientRole: 'analyst',
         message: `Coordinator delegated task analysis to ${analystAgent.name}`,
-        payload: { role: 'analyst', prompt: task.prompt },
+        payload: { role: 'analyst', prompt: task.prompt, workflow: routed.workflow, profile: projectIntelligence?.profileId },
         executionStage: TASK_STATES.PLANNING
       });
 
@@ -370,8 +414,12 @@ class OrchestrationEngine extends EventEmitter {
 
       const validatedTargetFile = validateTargetPath(task.workspace, planResult.taskPlan.targetFile);
 
-      // Phase 10.3.1: Enforce Immutable, Validated Task Contract
-      const contract = createContractFromPlan(planResult.taskPlan, task.prompt, task.workspace);
+      // Phase 10.3.1 / 10.6: Enforce Immutable, Validated Task Contract with Profile
+      const contract = createContractFromPlan(planResult.taskPlan, task.prompt, task.workspace, {
+        projectProfile: projectIntelligence?.profileId || 'generic-polyglot',
+        platformConstraints: projectIntelligence?.platform || null,
+        detectedToolchains: projectIntelligence?.requiredToolchains || []
+      });
       upsertTask({
         id: taskId,
         plan: planResult.taskPlan,
@@ -744,13 +792,68 @@ class OrchestrationEngine extends EventEmitter {
         upsertTask({ id: taskId, status: TASK_STATES.TESTING });
         emitEvent(TASK_STATES.TESTING, `Running automated verification / test strategy (Round ${revisionRound})...`);
 
-        const testEvidence = await executeTestStrategy(task.workspace, activeContract, task.testCmd, {
-          timeoutMs: timeouts.test || 120000
-        });
+        // Execute specialized platform adapter or language strategy
+        let valRecord = null;
+        try {
+          valRecord = await defaultValidationRouter.validate(task.workspace, activeContract, {
+            taskId,
+            profileId: activeContract.projectProfile,
+            timeoutMs: timeouts.test || 120000
+          });
+        } catch {}
+
+        let testEvidence = null;
+        if (valRecord && valRecord.classification !== VALIDATION_STATUSES.VALIDATION_NOT_APPLICABLE) {
+          testEvidence = {
+            status: valRecord.classification === VALIDATION_STATUSES.PASSED ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
+            passed: valRecord.passed,
+            command: valRecord.command,
+            exitCode: valRecord.exitCode,
+            durationMs: valRecord.durationMs,
+            output: valRecord.output,
+            strategy: `adapter_${activeContract.projectProfile || 'custom'}`,
+            validationRecord: valRecord
+          };
+        } else {
+          testEvidence = await executeTestStrategy(task.workspace, activeContract, task.testCmd, {
+            timeoutMs: timeouts.test || 120000,
+            projectProfile: activeContract.projectProfile
+          });
+          valRecord = testEvidence.validationRecord || createValidationRecord({
+            status: testEvidence.status === TEST_STATUSES.TEST_PASSED ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.FAILED_ASSERTION,
+            exitCode: testEvidence.exitCode,
+            output: testEvidence.output,
+            command: testEvidence.command,
+            projectProfile: activeContract.projectProfile
+          });
+        }
         lastTestEvidence = testEvidence;
 
-        upsertTask({ id: taskId, testResults: testEvidence });
+        // Build and evaluate Evidence Manifest (Phase 10.4.3)
+        const evidenceManifest = new EvidenceManifest({
+          taskId,
+          revisionRound,
+          projectProfile: activeContract.projectProfile || 'generic-polyglot',
+          criteria: activeContract.acceptanceCriteria || [],
+          targetFiles: activeContract.targetFiles || []
+        });
+
+        evidenceManifest.evaluateCriteriaEvidence({
+          gitDiff: comprehensiveDiff,
+          scopeEvaluation,
+          validationRecord: valRecord
+        });
+
+        const validationSummary = evidenceManifest.summarize();
+
+        upsertTask({
+          id: taskId,
+          testResults: testEvidence,
+          evidenceManifest: evidenceManifest.toJSON(),
+          validationSummary
+        });
         logger.setPhase(`automatedTests_round_${revisionRound}`, testEvidence);
+        logger.setPhase(`evidenceManifest_round_${revisionRound}`, evidenceManifest.toJSON());
 
         let testArtifact = null;
         if (testEvidence.output) {
@@ -764,6 +867,34 @@ class OrchestrationEngine extends EventEmitter {
             });
           } catch {}
         }
+
+        let manifestArtifact = null;
+        try {
+          manifestArtifact = saveArtifact({
+            taskId,
+            artifactType: 'evidence_manifest',
+            name: `evidence-manifest-round-${revisionRound}.json`,
+            content: JSON.stringify(evidenceManifest.toJSON(), null, 2),
+            mimeType: 'application/json'
+          });
+        } catch {}
+
+        recordEvent({
+          eventType: EVENT_CLASSES.EVIDENCE_MANIFEST,
+          senderAgentId: 'test_runner',
+          senderRole: 'system',
+          recipientAgentId: analystAgent.id,
+          recipientRole: 'analyst',
+          revisionRound,
+          contractHash: activeContract.contractHash,
+          message: `Evidence Manifest generated (Round ${revisionRound}): ${validationSummary.verifiedCount}/${validationSummary.totalRequirements} criteria verified, Category: ${validationSummary.overallCategory}`,
+          payload: {
+            summary: validationSummary,
+            requirements: evidenceManifest.requirements
+          },
+          artifactReferences: [manifestArtifact, testArtifact].filter(Boolean),
+          executionStage: TASK_STATES.TESTING
+        });
 
         recordEvent({
           eventType: EVENT_CLASSES.TEST_RESULT,
@@ -781,12 +912,20 @@ class OrchestrationEngine extends EventEmitter {
 
         emitEvent(
           TASK_STATES.TESTING,
-          `Automated verification finished: ${testEvidence.status} (Strategy: ${testEvidence.strategy})`,
+          `Automated verification finished: ${testEvidence.status} (Category: ${validationSummary.overallCategory})`,
           testEvidence
         );
 
         // Check for cancellation
         if (getTask(taskId).status === TASK_STATES.CANCELLED) return this.getTaskStatus(taskId);
+
+        // Phase 10.4.3 Policy: If validation failed due to host infrastructure/missing toolchain,
+        // DO NOT execute worker code revisions! Halt automated revisions and escalate/block.
+        if (validationSummary.hasInfrastructureBlocker) {
+          emitEvent(TASK_STATES.TESTING, `Validation blocked by host infrastructure issue: ${validationSummary.remediationSummary}`);
+          terminalReason = 'VALIDATION_INFRASTRUCTURE_ISSUE';
+          break;
+        }
 
         // -------------------------------------------------------------
         // STAGE: ANALYST VERIFICATION GATE (VERIFYING)
@@ -1072,6 +1211,32 @@ class OrchestrationEngine extends EventEmitter {
           `Task finished with status COMPLETED. (Duration: ${(totalDurationMs / 1000).toFixed(1)}s, Approved: YES)`
         );
 
+        // Phase 10.7: Artifact Manifest creation for deliverables
+        try {
+          const artifactManifest = new ArtifactManifest({
+            taskId,
+            projectProfile: activeContract ? activeContract.projectProfile : 'generic-polyglot'
+          });
+          if (activeContract && activeContract.targetFiles) {
+            for (const tf of activeContract.targetFiles) {
+              const fullTf = path.join(task.workspace, tf);
+              if (fs.existsSync(fullTf)) {
+                try {
+                  artifactManifest.addArtifact({
+                    filePath: fullTf,
+                    artifactType: 'source_file',
+                    isDeliverable: true
+                  });
+                } catch {}
+              }
+            }
+          }
+          upsertTask({
+            id: taskId,
+            artifactManifest: artifactManifest.toJSON()
+          });
+        } catch {}
+
         this.activeExecutions.delete(taskId);
         return this.getTaskStatus(taskId);
       }
@@ -1081,7 +1246,13 @@ class OrchestrationEngine extends EventEmitter {
       let failureCode = 'QA_REJECTED';
       let failureMessage = lastReview?.qaVerdict || 'Implementation did not satisfy acceptance criteria.';
 
-      if (terminalReason === 'NEEDS_HUMAN_REVIEW') {
+      if (terminalReason === 'VALIDATION_INFRASTRUCTURE_ISSUE') {
+        finalState = TASK_STATES.BLOCKED;
+        failureCode = 'VALIDATION_INFRASTRUCTURE_ISSUE';
+        failureMessage = lastTestEvidence?.validationRecord?.explanation ||
+          lastTestEvidence?.output ||
+          'Required compiler, SDK, or build toolchain is missing on the host.';
+      } else if (terminalReason === 'NEEDS_HUMAN_REVIEW') {
         finalState = TASK_STATES.NEEDS_HUMAN_REVIEW;
         failureCode = 'NEEDS_HUMAN_REVIEW';
         failureMessage = 'Task held for human review.';
@@ -1153,6 +1324,32 @@ class OrchestrationEngine extends EventEmitter {
         finalState,
         `Task finished with status ${finalState}. (Duration: ${(totalDurationMs / 1000).toFixed(1)}s, Approved: NO)`
       );
+
+      // Phase 10.7: Artifact Manifest creation on failure/blocked
+      try {
+        const artifactManifest = new ArtifactManifest({
+          taskId,
+          projectProfile: activeContract ? activeContract.projectProfile : 'generic-polyglot'
+        });
+        if (activeContract && activeContract.targetFiles) {
+          for (const tf of activeContract.targetFiles) {
+            const fullTf = path.join(task.workspace, tf);
+            if (fs.existsSync(fullTf)) {
+              try {
+                artifactManifest.addArtifact({
+                  filePath: fullTf,
+                  artifactType: 'source_file',
+                  isDeliverable: false
+                });
+              } catch {}
+            }
+          }
+        }
+        upsertTask({
+          id: taskId,
+          artifactManifest: artifactManifest.toJSON()
+        });
+      } catch {}
 
       this.activeExecutions.delete(taskId);
       return this.getTaskStatus(taskId);

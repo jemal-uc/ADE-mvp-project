@@ -21,7 +21,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [interAgentEvents, setInterAgentEvents] = useState<InterAgentEvent[]>([]);
-  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw'>('feed');
+  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw' | 'evidence' | 'intel' | 'artifacts'>('feed');
   const [cancelling, setCancelling] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -446,6 +446,24 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           QA Review {task?.review ? (task.review.isApproved ? '✓ APPROVED' : '✗ REJECTED') : ''}
         </button>
         <button
+          className={`btn ${activeTab === 'evidence' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('evidence')}
+        >
+          Evidence Manifest {task?.evidenceManifest ? `(${task.evidenceManifest.summary?.verifiedCount}/${task.evidenceManifest.summary?.totalRequirements})` : ''}
+        </button>
+        <button
+          className={`btn ${activeTab === 'intel' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('intel')}
+        >
+          Project Overview {task?.projectIntelligence ? `(${task.projectIntelligence.profileName})` : ''}
+        </button>
+        <button
+          className={`btn ${activeTab === 'artifacts' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('artifacts')}
+        >
+          Artifacts & Deliverables {task?.artifactManifest ? `(${task.artifactManifest.summary?.totalArtifacts})` : ''}
+        </button>
+        <button
           className={`btn ${activeTab === 'raw' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setActiveTab('raw')}
         >
@@ -753,6 +771,218 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           >
             {JSON.stringify(task, null, 2)}
           </pre>
+        </div>
+      )}
+
+      {activeTab === 'evidence' && (
+        <div className="card">
+          <div className="card-title">Evidence-Aware Validation Manifest & Requirement Coverage (Phase 10.4.3)</div>
+          {task?.evidenceManifest ? (
+            <div>
+              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+                <div style={{ padding: '0.75rem 1.25rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Failure Classification</div>
+                  <div style={{
+                    fontSize: '1.1rem',
+                    fontWeight: 700,
+                    color: task.evidenceManifest.summary.overallCategory === 'SUCCESS' ? '#34d399' :
+                           task.evidenceManifest.summary.overallCategory === 'IMPLEMENTATION_DEFECT' ? '#f87171' :
+                           task.evidenceManifest.summary.overallCategory === 'VALIDATION_INFRASTRUCTURE_ISSUE' ? '#fbbf24' : '#60a5fa'
+                  }}>
+                    {task.evidenceManifest.summary.overallCategory}
+                  </div>
+                </div>
+                <div style={{ padding: '0.75rem 1.25rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Coverage Breakdown</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>
+                    {task.evidenceManifest.summary.verifiedCount} Verified / {task.evidenceManifest.summary.totalRequirements} Total
+                  </div>
+                </div>
+                <div style={{ padding: '0.75rem 1.25rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Approval Eligibility</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: task.evidenceManifest.summary.canApproveTechnically ? '#34d399' : '#f87171' }}>
+                    {task.evidenceManifest.summary.canApproveTechnically ? 'Eligible for Technical Approval' : 'Action Required'}
+                  </div>
+                </div>
+              </div>
+
+              {task.evidenceManifest.summary.remediationSummary && (
+                <div style={{
+                  padding: '1rem',
+                  backgroundColor: 'rgba(251, 191, 36, 0.1)',
+                  borderRadius: '6px',
+                  border: '1px solid rgba(251, 191, 36, 0.4)',
+                  marginBottom: '1.5rem',
+                  color: '#fbbf24'
+                }}>
+                  <strong>Suggested Remediation:</strong> {task.evidenceManifest.summary.remediationSummary}
+                </div>
+              )}
+
+              <div style={{ marginBottom: '1.5rem' }}>
+                <div style={{ fontSize: '1rem', fontWeight: 600, marginBottom: '0.75rem', color: '#fff' }}>
+                  Acceptance Criteria Verification Matrix
+                </div>
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                        <th style={{ padding: '0.5rem' }}>ID</th>
+                        <th style={{ padding: '0.5rem' }}>Criterion Description</th>
+                        <th style={{ padding: '0.5rem' }}>Status</th>
+                        <th style={{ padding: '0.5rem' }}>Validation Method</th>
+                        <th style={{ padding: '0.5rem' }}>Observed Result / Evidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {task.evidenceManifest.requirements.map((req, idx) => (
+                        <tr key={idx} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                          <td style={{ padding: '0.6rem 0.5rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>{req.requirementId}</td>
+                          <td style={{ padding: '0.6rem 0.5rem', color: '#fff' }}>{req.description}</td>
+                          <td style={{ padding: '0.6rem 0.5rem' }}>
+                            <span className={`badge ${
+                              req.coverageStatus === 'VERIFIED' ? 'badge-completed' :
+                              req.coverageStatus === 'PARTIALLY_VERIFIED' ? 'badge-warning' :
+                              req.coverageStatus === 'BLOCKED' ? 'badge-failed' : 'badge-neutral'
+                            }`}>
+                              {req.coverageStatus}
+                            </span>
+                          </td>
+                          <td style={{ padding: '0.6rem 0.5rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>{req.validationMethod}</td>
+                          <td style={{ padding: '0.6rem 0.5rem', color: '#cbd5e1' }}>
+                            {req.observedResult || 'No evidence recorded yet.'}
+                            {req.confidenceLimitations && (
+                              <div style={{ fontSize: '0.75rem', color: '#f87171', marginTop: '0.2rem' }}>
+                                Limitation: {req.confidenceLimitations}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--text-muted)', padding: '2rem', textAlign: 'center' }}>
+              Evidence Manifest has not been generated for this task yet.
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'intel' && (
+        <div className="card">
+          <div className="card-title">Project Intelligence & Host Compatibility (Phase 10.6)</div>
+          {task?.projectIntelligence ? (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+                <div style={{ padding: '1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Project Profile</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>{task.projectIntelligence.profileName}</div>
+                  <code style={{ fontSize: '0.8rem', color: 'var(--accent-cyan)' }}>{task.projectIntelligence.profileId}</code>
+                </div>
+                <div style={{ padding: '1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Target Platform</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#fff', textTransform: 'uppercase' }}>{task.projectIntelligence.platform}</div>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Packaging: {task.projectIntelligence.packagingFormat}</span>
+                </div>
+                <div style={{ padding: '1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Primary Language & Framework</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>{task.projectIntelligence.primaryLanguage}</div>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--accent-blue)' }}>Framework: {task.projectIntelligence.framework}</span>
+                </div>
+                <div style={{ padding: '1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Host Toolchain Compatibility</div>
+                  <div style={{
+                    fontSize: '1.1rem',
+                    fontWeight: 700,
+                    color: task.projectIntelligence.toolchainStatus.isCompatible ? '#34d399' : '#f87171'
+                  }}>
+                    {task.projectIntelligence.toolchainStatus.isCompatible ? 'COMPATIBLE' : 'TOOLCHAIN MISSING'}
+                  </div>
+                  {task.projectIntelligence.toolchainStatus.missingToolchains.length > 0 && (
+                    <span style={{ fontSize: '0.8rem', color: '#f87171' }}>
+                      Missing: {task.projectIntelligence.toolchainStatus.missingToolchains.join(', ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {task.projectIntelligence.suggestedTestCommand && (
+                <div style={{ marginBottom: '1rem' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', marginBottom: '0.35rem' }}>
+                    Detected Automated Test Strategy:
+                  </span>
+                  <code style={{ fontSize: '0.9rem', padding: '0.5rem 0.75rem', backgroundColor: '#050811', borderRadius: '4px', display: 'inline-block' }}>
+                    {task.projectIntelligence.suggestedTestCommand}
+                  </code>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div style={{ color: 'var(--text-muted)', padding: '2rem', textAlign: 'center' }}>
+              Project intelligence analysis has not run for this task.
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'artifacts' && (
+        <div className="card">
+          <div className="card-title">Cryptographic Artifact Manifest & Deliverables (Phase 10.7)</div>
+          {task?.artifactManifest ? (
+            <div>
+              <div style={{ display: 'flex', gap: '1.5rem', marginBottom: '1.25rem' }}>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Total Tracked Deliverables:</span>{' '}
+                  <strong style={{ color: '#fff' }}>{task.artifactManifest.summary.totalArtifacts}</strong>
+                </div>
+                <div>
+                  <span style={{ color: 'var(--text-muted)' }}>Total Deliverable Size:</span>{' '}
+                  <strong style={{ color: 'var(--accent-cyan)' }}>{(task.artifactManifest.summary.totalBytes / 1024).toFixed(1)} KB</strong>
+                </div>
+              </div>
+
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.5rem' }}>File Name</th>
+                      <th style={{ padding: '0.5rem' }}>SHA-256 Digest</th>
+                      <th style={{ padding: '0.5rem' }}>Size</th>
+                      <th style={{ padding: '0.5rem' }}>MIME Type</th>
+                      <th style={{ padding: '0.5rem' }}>Architecture / OS</th>
+                      <th style={{ padding: '0.5rem' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {task.artifactManifest.artifacts.map((a, idx) => (
+                      <tr key={idx} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '0.6rem 0.5rem', fontWeight: 600, color: '#fff' }}>{a.fileName}</td>
+                        <td style={{ padding: '0.6rem 0.5rem', fontFamily: 'monospace', color: 'var(--accent-cyan)' }}>
+                          {a.sha256.substring(0, 16)}...{a.sha256.substring(48)}
+                        </td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: '#cbd5e1' }}>{a.sizeBytes} B</td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: 'var(--text-muted)' }}>{a.mimeType}</td>
+                        <td style={{ padding: '0.6rem 0.5rem', color: 'var(--text-muted)' }}>{a.targetArch} / {a.targetOs}</td>
+                        <td style={{ padding: '0.6rem 0.5rem' }}>
+                          <span className={`badge ${a.isDeliverable ? 'badge-completed' : 'badge-neutral'}`}>
+                            {a.isDeliverable ? 'DELIVERABLE' : 'INTERNAL'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div style={{ color: 'var(--text-muted)', padding: '2rem', textAlign: 'center' }}>
+              No artifact manifest available for this task.
+            </div>
+          )}
         </div>
       )}
     </div>

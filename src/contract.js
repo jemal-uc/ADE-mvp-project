@@ -34,6 +34,8 @@ function computeContractHash(contractData) {
     allowedCommands: (contractData.allowedCommands || []).slice().sort(),
     testStrategy: contractData.testStrategy || null,
     requiredArtifacts: (contractData.requiredArtifacts || []).slice().sort(),
+    projectProfile: contractData.projectProfile || 'generic-polyglot',
+    platformConstraints: contractData.platformConstraints || null,
     version: CONTRACT_VERSION
   };
 
@@ -157,6 +159,9 @@ function createTaskContract(params) {
     requiredArtifacts: Array.isArray(requiredArtifacts) && requiredArtifacts.length > 0
       ? requiredArtifacts
       : [...validatedTargetFiles],
+    projectProfile: params.projectProfile || 'generic-polyglot',
+    platformConstraints: params.platformConstraints || null,
+    detectedToolchains: Array.isArray(params.detectedToolchains) ? params.detectedToolchains : [],
     contractVersion: CONTRACT_VERSION,
     createdAt: new Date().toISOString()
   };
@@ -173,14 +178,15 @@ function createTaskContract(params) {
     acceptanceCriteria: Object.freeze([...contractData.acceptanceCriteria]),
     allowedCommands: Object.freeze([...contractData.allowedCommands]),
     requiredArtifacts: Object.freeze([...contractData.requiredArtifacts]),
-    testStrategy: Object.freeze({ ...contractData.testStrategy })
+    testStrategy: Object.freeze({ ...contractData.testStrategy }),
+    detectedToolchains: Object.freeze([...contractData.detectedToolchains])
   });
 }
 
 /**
  * Builds a contract from an analyst plan object and original task request.
  */
-function createContractFromPlan(plan, originalRequest, workspaceRoot) {
+function createContractFromPlan(plan, originalRequest, workspaceRoot, options = {}) {
   if (!plan || typeof plan !== 'object') {
     throw new TaskContractError('Analyst plan must be a non-null object.');
   }
@@ -199,7 +205,10 @@ function createContractFromPlan(plan, originalRequest, workspaceRoot) {
     acceptanceCriteria: plan.acceptanceCriteria,
     implementationInstructions: plan.implementationInstructions || plan.taskDescription || originalRequest,
     allowedModifications: [targetFile],
-    testStrategy: plan.testStrategy || { autoDetect: true }
+    testStrategy: plan.testStrategy || { autoDetect: true },
+    projectProfile: options.projectProfile || plan.projectProfile || 'generic-polyglot',
+    platformConstraints: options.platformConstraints || plan.platformConstraints || null,
+    detectedToolchains: options.detectedToolchains || plan.detectedToolchains || []
   });
 }
 

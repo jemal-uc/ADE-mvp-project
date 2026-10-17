@@ -165,6 +165,18 @@ function getDb(dbPath = null) {
     if (!taskCols.includes('analyst_verification_json')) {
       db.exec("ALTER TABLE tasks ADD COLUMN analyst_verification_json TEXT");
     }
+    if (!taskCols.includes('project_intelligence_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN project_intelligence_json TEXT");
+    }
+    if (!taskCols.includes('evidence_manifest_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN evidence_manifest_json TEXT");
+    }
+    if (!taskCols.includes('artifact_manifest_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN artifact_manifest_json TEXT");
+    }
+    if (!taskCols.includes('validation_summary_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN validation_summary_json TEXT");
+    }
 
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
     if (!eventCols.includes('schema_version')) {
@@ -321,9 +333,10 @@ function upsertTask(task, db = null) {
         id, prompt, workspace, test_cmd, status, created_at, updated_at,
         completed_at, duration_ms, roles_json, plan_json, git_diff,
         test_results_json, review_json, error_json, log_path,
-        contract_json, scope_json, revision_count, max_revisions, analyst_verification_json
+        contract_json, scope_json, revision_count, max_revisions, analyst_verification_json,
+        project_intelligence_json, evidence_manifest_json, artifact_manifest_json, validation_summary_json
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
@@ -347,7 +360,11 @@ function upsertTask(task, db = null) {
       task.scope ? JSON.stringify(task.scope) : null,
       task.revisionCount ?? 0,
       task.maxRevisions ?? 2,
-      task.analystVerification ? JSON.stringify(task.analystVerification) : null
+      task.analystVerification ? JSON.stringify(task.analystVerification) : null,
+      task.projectIntelligence ? JSON.stringify(task.projectIntelligence) : null,
+      task.evidenceManifest ? JSON.stringify(task.evidenceManifest) : null,
+      task.artifactManifest ? JSON.stringify(task.artifactManifest) : null,
+      task.validationSummary ? JSON.stringify(task.validationSummary) : null
     );
   } else {
     const update = activeDb.prepare(`
@@ -367,7 +384,11 @@ function upsertTask(task, db = null) {
         scope_json = COALESCE(?, scope_json),
         revision_count = COALESCE(?, revision_count),
         max_revisions = COALESCE(?, max_revisions),
-        analyst_verification_json = COALESCE(?, analyst_verification_json)
+        analyst_verification_json = COALESCE(?, analyst_verification_json),
+        project_intelligence_json = COALESCE(?, project_intelligence_json),
+        evidence_manifest_json = COALESCE(?, evidence_manifest_json),
+        artifact_manifest_json = COALESCE(?, artifact_manifest_json),
+        validation_summary_json = COALESCE(?, validation_summary_json)
       WHERE id = ?
     `);
     update.run(
@@ -387,6 +408,10 @@ function upsertTask(task, db = null) {
       task.revisionCount !== undefined ? task.revisionCount : null,
       task.maxRevisions !== undefined ? task.maxRevisions : null,
       task.analystVerification ? JSON.stringify(task.analystVerification) : null,
+      task.projectIntelligence ? JSON.stringify(task.projectIntelligence) : null,
+      task.evidenceManifest ? JSON.stringify(task.evidenceManifest) : null,
+      task.artifactManifest ? JSON.stringify(task.artifactManifest) : null,
+      task.validationSummary ? JSON.stringify(task.validationSummary) : null,
       task.id
     );
   }
@@ -423,7 +448,11 @@ function getTask(id, db = null) {
     scope: row.scope_json ? JSON.parse(row.scope_json) : null,
     revisionCount: row.revision_count ?? 0,
     maxRevisions: row.max_revisions ?? 2,
-    analystVerification: row.analyst_verification_json ? JSON.parse(row.analyst_verification_json) : null
+    analystVerification: row.analyst_verification_json ? JSON.parse(row.analyst_verification_json) : null,
+    projectIntelligence: row.project_intelligence_json ? JSON.parse(row.project_intelligence_json) : null,
+    evidenceManifest: row.evidence_manifest_json ? JSON.parse(row.evidence_manifest_json) : null,
+    artifactManifest: row.artifact_manifest_json ? JSON.parse(row.artifact_manifest_json) : null,
+    validationSummary: row.validation_summary_json ? JSON.parse(row.validation_summary_json) : null
   };
 }
 

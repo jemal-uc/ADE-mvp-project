@@ -19,6 +19,7 @@ const providerRoutes = require('./routes/providers');
 const workspaceRoutes = require('./routes/workspaces');
 const taskRoutes = require('./routes/tasks');
 const settingsRoutes = require('./routes/settings');
+const intelligenceRoutes = require('./routes/intelligence');
 
 async function buildApp(options = {}) {
   const port = options.port || 3000;
@@ -76,6 +77,7 @@ async function buildApp(options = {}) {
   await app.register(workspaceRoutes);
   await app.register(taskRoutes);
   await app.register(settingsRoutes);
+  await app.register(intelligenceRoutes);
 
   // 5. Static Web UI Assets (if compiled dashboard exists)
   const webDistPath = path.resolve(__dirname, '..', '..', 'web', 'dist');
