@@ -946,6 +946,9 @@ export async function sendConversationMessage(
   intent: any;
   question?: ConversationMessage;
   answer?: ConversationMessage;
+  userMessage?: ConversationMessage;
+  coordinatorMessage?: ConversationMessage;
+  continuation?: any;
   requiresConfirmation?: boolean;
   suggestedAction?: string;
   instructions?: string;

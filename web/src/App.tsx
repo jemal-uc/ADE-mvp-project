@@ -255,6 +255,7 @@ export function App() {
               <TaskDetailView
                 taskId={selectedTaskId}
                 onBack={() => setCurrentView('dashboard')}
+                onNavigateTask={(newId) => handleNavigate('task-detail', newId)}
               />
             )}
 

@@ -28,6 +28,7 @@ const { validateWorkspace } = require('./security');
 const { defaultWorkspaceLockManager } = require('./workspace-lock');
 const { takeWorkspaceSnapshot } = require('./scope');
 const { recordInterAgentEvent, eventBus, EVENT_CLASSES } = require('./events');
+const { isTerminalState } = require('./state-machine');
 
 class ContinuationCoordinator {
   constructor(engine, lockManager = defaultWorkspaceLockManager) {
@@ -36,11 +37,65 @@ class ContinuationCoordinator {
   }
 
   /**
+   * Resolves verified parent lineage by traversing backwards along parentTaskId chains.
+   * Extracts verified projectRoots and projectIntelligence from ancestor tasks,
+   * avoiding loss of project identity or degradation to generic-polyglot.
+   */
+  resolveVerifiedParentLineage(startTaskId) {
+    let currId = startTaskId;
+    const visited = new Set();
+    const lineage = [];
+
+    while (currId && !visited.has(currId)) {
+      visited.add(currId);
+      const t = getTask(currId);
+      if (!t) break;
+      lineage.push(t);
+      if (!t.parentTaskId) break;
+      currId = t.parentTaskId;
+    }
+
+    let verifiedProjectRoots = null;
+    let verifiedProjectIntelligence = null;
+    let verifiedWorkspace = null;
+    let verifiedUserIntent = null;
+
+    // Search from root ancestor forward to direct parent
+    for (let i = lineage.length - 1; i >= 0; i--) {
+      const t = lineage[i];
+      if (t.projectRoots?.projectRoot && fs.existsSync(t.projectRoots.projectRoot)) {
+        verifiedProjectRoots = t.projectRoots;
+      }
+      if (t.projectIntelligence && t.projectIntelligence.primaryLanguage !== 'unknown' && t.projectIntelligence.profileId !== 'generic-polyglot') {
+        verifiedProjectIntelligence = t.projectIntelligence;
+      }
+      if (t.workspace) {
+        verifiedWorkspace = t.workspace;
+      }
+      if (t.userIntent && t.userIntent.frameworks?.length > 0) {
+        verifiedUserIntent = t.userIntent;
+      }
+    }
+
+    const directParent = lineage[0] || null;
+    return {
+      directParent,
+      rootTask: lineage[lineage.length - 1] || null,
+      projectRoots: verifiedProjectRoots || directParent?.projectRoots || null,
+      projectIntelligence: verifiedProjectIntelligence || directParent?.projectIntelligence || null,
+      userIntent: verifiedUserIntent || directParent?.userIntent || null,
+      workspace: verifiedWorkspace || directParent?.workspace || null,
+      depth: lineage.length
+    };
+  }
+
+  /**
    * Previews a scoped continuation plan for user review.
    * Does NOT mutate files.
    */
   async previewRevision(parentTaskId, userInstructions, options = {}) {
-    const parentTask = getTask(parentTaskId);
+    const lineage = this.resolveVerifiedParentLineage(parentTaskId);
+    const parentTask = lineage.directParent;
     if (!parentTask) {
       throw new Error(`Parent task "${parentTaskId}" not found.`);
     }
@@ -50,10 +105,10 @@ class ContinuationCoordinator {
     }
 
     // 1. Revalidate workspace authorization
-    const validatedWorkspace = validateWorkspace(parentTask.workspace);
+    const validatedWorkspace = validateWorkspace(lineage.workspace || parentTask.workspace);
 
     // 2. Resolve project root
-    const projectRoot = parentTask.projectRoots?.projectRoot || validatedWorkspace;
+    const projectRoot = lineage.projectRoots?.projectRoot || parentTask.projectRoots?.projectRoot || validatedWorkspace;
     if (!fs.existsSync(projectRoot)) {
       throw new Error(`Project root directory does not exist on disk: ${projectRoot}`);
     }
@@ -95,7 +150,7 @@ class ContinuationCoordinator {
     const continuationRecord = createTaskContinuation({
       parentTaskId,
       continuationType: options.isFollowUp ? 'FOLLOW_UP_FEATURE' : 'REVISION',
-      status: 'PENDING_CONFIRMATION',
+      status: options.status || 'PENDING_CONFIRMATION',
       confirmationToken: token,
       confirmationExpiresAt: expiresAt,
       revisionBudget: options.revisionBudget || 2,
@@ -138,7 +193,7 @@ class ContinuationCoordinator {
       throw err;
     }
 
-    if (continuation.status !== 'PENDING_CONFIRMATION') {
+    if (continuation.status !== 'PENDING_CONFIRMATION' && continuation.status !== 'AWAITING_CONFIRMATION') {
       const err = new Error(`Continuation is not awaiting confirmation (Current status: ${continuation.status}).`);
       err.statusCode = 409;
       err.code = 'INVALID_STATE';
@@ -153,49 +208,65 @@ class ContinuationCoordinator {
       throw err;
     }
 
-    const parentTask = getTask(continuation.parentTaskId);
+    const lineage = this.resolveVerifiedParentLineage(continuation.parentTaskId);
+    const parentTask = lineage.directParent;
     if (!parentTask) {
       throw new Error(`Parent task "${continuation.parentTaskId}" not found.`);
     }
 
-    const projectRoot = continuation.scopedPlan?.projectRoot || parentTask.workspace;
+    validateWorkspace(lineage.workspace || parentTask.workspace);
+    const projectRoot = continuation.scopedPlan?.projectRoot || lineage.projectRoots?.projectRoot || parentTask.workspace;
 
-    // 1. Acquire exclusive workspace mutation lock
+    // 1. Generate child task ID first to authorize lock transfer
+    const childTaskId = `TASK-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+
+    // 2. Acquire exclusive workspace mutation lock under continuation.id with authorizedChildTaskId
     this.lockManager.acquireMutationLock(projectRoot, continuation.id, {
       parentTaskId: parentTask.id,
       continuationId: continuation.id,
+      authorizedChildTaskId: childTaskId,
       targetFiles: continuation.scopedPlan?.targetFiles
     });
 
-    // 2. Generate child task ID
-    const childTaskId = `TASK-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    // 3. Atomically transfer lock ownership from continuation.id to childTaskId
+    this.lockManager.transferLock(projectRoot, continuation.id, childTaskId, {
+      continuationId: continuation.id,
+      parentTaskId: parentTask.id,
+      authorizedChildTaskId: childTaskId
+    });
 
-    // 3. Update continuation record to ACTIVE with child task ID
+    // 4. Update continuation record to ACTIVE with child task ID
     updateTaskContinuation(continuation.id, {
       status: 'ACTIVE',
       childTaskId
     });
 
-    // 4. Create child task inheriting parent's project roots without wiping folder
+    // 5. Create child task inheriting parent's verified project roots & intelligence without wiping folder
     const childPrompt = `${continuation.scopedPlan?.userInstructions} (Continuation of ${parentTask.id})`;
     const childTask = this.engine.createTask({
       taskId: childTaskId,
       task: childPrompt,
-      workspace: parentTask.workspace,
+      workspace: lineage.workspace || parentTask.workspace,
       testCmd: parentTask.testCmd,
       roles: parentTask.roles,
       timeouts: parentTask.timeouts,
-      maxRevisions: continuation.revisionBudget || 2
+      maxRevisions: continuation.revisionBudget || 2,
+      projectRoots: lineage.projectRoots || parentTask.projectRoots,
+      projectIntelligence: lineage.projectIntelligence || parentTask.projectIntelligence,
+      userIntent: lineage.userIntent || parentTask.userIntent,
+      parentTaskId: parentTask.id,
+      continuationId: continuation.id
     });
 
-    // Ensure child task references parent and continuation
+    // Ensure child task references parent, continuation, and verified project roots in DB
     upsertTask({
       id: childTaskId,
       prompt: childPrompt,
-      workspace: parentTask.workspace,
+      workspace: lineage.workspace || parentTask.workspace,
       parentTaskId: parentTask.id,
       continuationId: continuation.id,
-      projectRoots: parentTask.projectRoots // REUSE EXACT PROJECT ROOT
+      projectRoots: lineage.projectRoots || parentTask.projectRoots,
+      projectIntelligence: lineage.projectIntelligence || parentTask.projectIntelligence
     });
 
     // Link parent task continuation
@@ -228,20 +299,40 @@ class ContinuationCoordinator {
       });
     } catch {}
 
+    const dispatchExecution = () => {
+      if (typeof this.engine?.executeTask === 'function') {
+        return this.engine.executeTask(childTaskId, { maxRevisions: continuation.revisionBudget })
+          .then((completed) => {
+            updateTaskContinuation(continuation.id, { status: completed?.status || 'COMPLETED' });
+            this.lockManager.releaseMutationLock(projectRoot, childTaskId);
+            this.lockManager.releaseMutationLock(projectRoot, continuation.id);
+            return completed;
+          })
+          .catch((err) => {
+            updateTaskContinuation(continuation.id, { status: 'FAILED' });
+            // Ensure child task does not remain stranded in QUEUED
+            const childCurrent = getTask(childTaskId);
+            if (childCurrent && (childCurrent.status === 'QUEUED' || !isTerminalState(childCurrent.status))) {
+              upsertTask({
+                id: childTaskId,
+                status: 'FAILED',
+                error: { code: 'EXECUTION_DISPATCH_FAILED', message: err.message },
+                completedAt: new Date().toISOString()
+              });
+              addTaskEvent(childTaskId, 'FAILED', `Child task dispatch failed: ${err.message}`, { error: err.message });
+            }
+            this.lockManager.releaseMutationLock(projectRoot, childTaskId);
+            this.lockManager.releaseMutationLock(projectRoot, continuation.id);
+            throw err;
+          });
+      }
+      return Promise.resolve(null);
+    };
+
     // Asynchronously kick off child task execution
     if (options.async !== false) {
       setImmediate(() => {
-        if (typeof this.engine?.executeTask === 'function') {
-          this.engine.executeTask(childTaskId, { maxRevisions: continuation.revisionBudget })
-            .then((completed) => {
-              updateTaskContinuation(continuation.id, { status: completed?.status || 'COMPLETED' });
-              this.lockManager.releaseMutationLock(projectRoot, continuation.id);
-            })
-            .catch((err) => {
-              updateTaskContinuation(continuation.id, { status: 'FAILED' });
-              this.lockManager.releaseMutationLock(projectRoot, continuation.id);
-            });
-        }
+        dispatchExecution().catch(() => {});
       });
 
       return {
@@ -254,20 +345,16 @@ class ContinuationCoordinator {
       };
     } else {
       try {
-        const completed = await this.engine.executeTask(childTaskId, { maxRevisions: continuation.revisionBudget });
-        updateTaskContinuation(continuation.id, { status: completed.status });
-        this.lockManager.releaseMutationLock(projectRoot, continuation.id);
+        const completed = await dispatchExecution();
         return {
           success: true,
           continuationId: continuation.id,
-          status: completed.status,
+          status: completed?.status || 'COMPLETED',
           parentTaskId: parentTask.id,
           childTaskId,
           childTask: completed
         };
       } catch (err) {
-        updateTaskContinuation(continuation.id, { status: 'FAILED' });
-        this.lockManager.releaseMutationLock(projectRoot, continuation.id);
         throw err;
       }
     }
@@ -291,6 +378,9 @@ class ContinuationCoordinator {
     const projectRoot = continuation.scopedPlan?.projectRoot || parentTask?.workspace;
     if (projectRoot) {
       this.lockManager.releaseMutationLock(projectRoot, continuation.id);
+      if (continuation.childTaskId) {
+        this.lockManager.releaseMutationLock(projectRoot, continuation.childTaskId);
+      }
     }
 
     if (continuation.childTaskId) {

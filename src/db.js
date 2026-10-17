@@ -1795,7 +1795,7 @@ function recordHumanDecision(params, db = null) {
 
   // Idempotency check
   if (idempotencyKey) {
-    const existing = activeDb.prepare('SELECT * FROM human_decisions WHERE idempotency_key = ?').get(idempotencyKey);
+    const existing = activeDb.prepare('SELECT * FROM human_decisions WHERE idempotency_key = ? AND task_id = ?').get(idempotencyKey, taskId);
     if (existing) {
       return {
         id: existing.id,
@@ -1815,30 +1815,38 @@ function recordHumanDecision(params, db = null) {
   const decId = `DEC-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const now = new Date().toISOString();
 
-  activeDb.prepare(`
-    INSERT INTO human_decisions (
-      id, task_id, decision, human_disposition, message, exceptions_json,
-      actor, original_verdict, idempotency_key, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    decId,
-    taskId,
-    decision,
-    humanDisposition,
-    message || '',
-    JSON.stringify(exceptions || []),
-    actor,
-    originalVerdict,
-    idempotencyKey || null,
-    now
-  );
+  activeDb.exec('BEGIN IMMEDIATE');
+  try {
+    activeDb.prepare(`
+      INSERT INTO human_decisions (
+        id, task_id, decision, human_disposition, message, exceptions_json,
+        actor, original_verdict, idempotency_key, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      decId,
+      taskId,
+      decision,
+      humanDisposition,
+      message || '',
+      JSON.stringify(exceptions || []),
+      actor,
+      originalVerdict,
+      idempotencyKey || null,
+      now
+    );
 
-  // Update tasks table with the new human disposition
-  activeDb.prepare('UPDATE tasks SET human_disposition = ?, updated_at = ? WHERE id = ?').run(
-    humanDisposition,
-    now,
-    taskId
-  );
+    // Update tasks table with the new human disposition
+    activeDb.prepare('UPDATE tasks SET human_disposition = ?, updated_at = ? WHERE id = ?').run(
+      humanDisposition,
+      now,
+      taskId
+    );
+
+    activeDb.exec('COMMIT');
+  } catch (err) {
+    try { activeDb.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
 
   return {
     id: decId,

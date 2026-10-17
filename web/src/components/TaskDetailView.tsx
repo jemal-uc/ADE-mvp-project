@@ -5,22 +5,27 @@ import {
   cancelTask,
   subscribeToTaskEvents,
   fetchInterAgentEvents,
+  fetchTaskContinuations,
   requestHumanReview,
   pauseRevisions
 } from '../api';
 import { InterAgentConversationView } from './InterAgentConversationView';
+import { ExecutionStatusPanel } from './ExecutionStatusPanel';
+import { HumanReviewPanel } from './HumanReviewPanel';
 
 interface TaskDetailViewProps {
   taskId: string;
   onBack: () => void;
+  onNavigateTask?: (taskId: string) => void;
 }
 
 const STEPS = ['QUEUED', 'PLANNING', 'IMPLEMENTING', 'VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED'];
 
-export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }) => {
+export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, onNavigateTask }) => {
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [events, setEvents] = useState<any[]>([]);
   const [interAgentEvents, setInterAgentEvents] = useState<InterAgentEvent[]>([]);
+  const [continuations, setContinuations] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw' | 'evidence' | 'intel' | 'artifacts'>('feed');
   const [cancelling, setCancelling] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
@@ -45,6 +50,10 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
 
     fetchInterAgentEvents(taskId)
       .then((res) => setInterAgentEvents(res.events || []))
+      .catch(() => {});
+
+    fetchTaskContinuations(taskId)
+      .then((res) => setContinuations(res.continuations || []))
       .catch(() => {});
 
     // Connect SSE live stream
@@ -345,30 +354,66 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
         {STEPS.map((step, idx) => {
           let statusClass = '';
           if (task) {
-            if (task.status === step) {
-              statusClass = 'active';
-            } else if (task.status === 'COMPLETED') {
-              statusClass = 'completed';
-            } else if (step === 'QUEUED') {
-              statusClass = task.status !== 'QUEUED' ? 'completed' : 'active';
+            const hasStartedImplementing =
+              task.status === 'IMPLEMENTING' ||
+              Boolean(task.gitDiff) ||
+              ['VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED', 'NEEDS_HUMAN_REVIEW'].includes(task.status) ||
+              events.some((e: any) => e.stage === 'IMPLEMENTING' || e.stage === 'IMPLEMENTATION_STARTED');
+
+            const hasStartedVerifying =
+              task.status === 'VERIFYING' ||
+              Boolean(task.analystVerification) ||
+              ['TESTING', 'REVIEWING', 'COMPLETED', 'NEEDS_HUMAN_REVIEW'].includes(task.status) ||
+              events.some((e: any) => e.stage === 'VERIFYING' || e.stage === 'ANALYST_VERIFICATION');
+
+            if (step === 'QUEUED') {
+              statusClass = task.status === 'QUEUED' ? 'active' : 'completed';
             } else if (step === 'PLANNING') {
-              if (task.status === 'FAILED' && !task.plan) statusClass = 'failed';
-              else if (task.plan || ['IMPLEMENTING', 'VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+              if (task.status === 'PLANNING') {
+                statusClass = 'active';
+              } else if (task.status === 'FAILED' && !task.plan && !hasStartedImplementing) {
+                statusClass = 'failed';
+              } else if (Boolean(task.plan) || hasStartedImplementing) {
+                statusClass = 'completed';
+              }
             } else if (step === 'IMPLEMENTING') {
-              if (task.status === 'TIMED_OUT' && !task.review) statusClass = 'failed';
-              else if (task.status === 'FAILED' && task.plan && !task.gitDiff && !task.review) statusClass = 'failed';
-              else if (task.gitDiff !== undefined || task.analystVerification || task.testResults || task.review || ['VERIFYING', 'TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+              if (task.status === 'IMPLEMENTING') {
+                statusClass = 'active';
+              } else if (task.status === 'TIMED_OUT' && !task.review && !task.testResults) {
+                statusClass = 'failed';
+              } else if (task.status === 'FAILED' && hasStartedImplementing && !task.analystVerification && !task.testResults) {
+                statusClass = 'failed';
+              } else if (hasStartedVerifying || Boolean(task.gitDiff) || Boolean(task.analystVerification) || Boolean(task.testResults) || Boolean(task.review)) {
+                statusClass = 'completed';
+              }
             } else if (step === 'VERIFYING') {
-              if (task.status === 'VERIFYING') statusClass = 'active';
-              else if (task.analystVerification) {
-                statusClass = task.analystVerification.aligned ? 'completed' : 'failed';
-              } else if (['TESTING', 'REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+              if (task.status === 'VERIFYING') {
+                statusClass = 'active';
+              } else if (task.analystVerification) {
+                statusClass = task.analystVerification.aligned ? 'completed' : (task.status === 'FAILED' ? 'failed' : 'completed');
+              } else if (['TESTING', 'REVIEWING', 'COMPLETED', 'NEEDS_HUMAN_REVIEW'].includes(task.status)) {
+                statusClass = 'completed';
+              }
             } else if (step === 'TESTING') {
-              if (task.status === 'FAILED' && task.testResults && !task.testResults.passed && !task.review) statusClass = 'failed';
-              else if (task.testResults || ['REVIEWING', 'COMPLETED'].includes(task.status)) statusClass = 'completed';
+              if (task.status === 'TESTING') {
+                statusClass = 'active';
+              } else if (task.status === 'FAILED' && task.testResults && !task.testResults.passed) {
+                statusClass = 'failed';
+              } else if (task.testResults || ['REVIEWING', 'COMPLETED', 'NEEDS_HUMAN_REVIEW'].includes(task.status)) {
+                statusClass = 'completed';
+              }
             } else if (step === 'REVIEWING') {
-              if (task.status === 'FAILED' && task.review && !task.review.isApproved) statusClass = 'failed';
-              else if (task.review && task.status === 'COMPLETED') statusClass = 'completed';
+              if (task.status === 'REVIEWING' || task.status === 'NEEDS_HUMAN_REVIEW') {
+                statusClass = 'active';
+              } else if (task.status === 'FAILED' && task.review && !task.review.isApproved) {
+                statusClass = 'failed';
+              } else if (task.review && task.status === 'COMPLETED') {
+                statusClass = 'completed';
+              }
+            } else if (step === 'COMPLETED') {
+              if (task.status === 'COMPLETED') {
+                statusClass = 'completed';
+              }
             }
           }
 
@@ -397,6 +442,37 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack }
           {task?.prompt}
         </div>
       </div>
+
+      {/* Persistent Execution Status Panel */}
+      <ExecutionStatusPanel
+        taskId={taskId}
+        task={task}
+        events={events}
+        continuations={continuations}
+        onRefresh={() => {
+          fetchTaskDetail(taskId).then((res) => setTask(res.task)).catch(() => {});
+          fetchTaskContinuations(taskId).then((res) => setContinuations(res.continuations || [])).catch(() => {});
+          fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {});
+        }}
+        onNavigateTask={onNavigateTask}
+        onCancelTask={handleCancel}
+      />
+
+      {/* Persistent Human Review Panel */}
+      <HumanReviewPanel
+        taskId={taskId}
+        task={task}
+        onRefresh={() => {
+          fetchTaskDetail(taskId).then((res) => setTask(res.task)).catch(() => {});
+          fetchTaskContinuations(taskId).then((res) => setContinuations(res.continuations || [])).catch(() => {});
+          fetchInterAgentEvents(taskId).then((res) => setInterAgentEvents(res.events || [])).catch(() => {});
+        }}
+        onTaskUpdated={(updated) => setTask(updated)}
+        onNavigateTask={onNavigateTask}
+        onOpenFeedWithPrompt={() => {
+          setActiveTab('feed');
+        }}
+      />
 
       {/* Detail Tabs */}
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.5rem', flexWrap: 'wrap' }}>

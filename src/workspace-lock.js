@@ -37,6 +37,26 @@ class WorkspaceLockManager {
     if (this.locks.has(key)) {
       const existing = this.locks.get(key);
       if (existing.taskId !== taskId) {
+        // Safe lock handover for continuation child tasks
+        const isAuthorizedContinuationChild = Boolean(
+          (existing.details?.authorizedChildTaskId && existing.details.authorizedChildTaskId === taskId) ||
+          (details.continuationId && existing.taskId === details.continuationId && (!existing.details?.authorizedChildTaskId || existing.details.authorizedChildTaskId === taskId)) ||
+          (details.authorizedChildTaskId && existing.taskId === details.continuationId)
+        );
+
+        if (isAuthorizedContinuationChild) {
+          existing.previousTaskId = existing.taskId;
+          existing.taskId = taskId;
+          existing.acquiredAt = Date.now();
+          existing.details = {
+            ...existing.details,
+            ...details,
+            transferredFrom: existing.previousTaskId,
+            transferredAt: Date.now()
+          };
+          return existing;
+        }
+
         const elapsedSec = Math.round((Date.now() - existing.acquiredAt) / 1000);
         const err = new Error(
           `Conflict: Workspace project root "${projectRoot}" is currently locked by active mutating task "${existing.taskId}" (${elapsedSec}s ago). Concurrent file mutations are prohibited.`
@@ -61,6 +81,45 @@ class WorkspaceLockManager {
 
     this.locks.set(key, lock);
     return lock;
+  }
+
+  /**
+   * Atomically transfers exclusive lock ownership from an active holder to an authorized new task ID.
+   * Prevents unauthorized lock stealing by strictly verifying the current holder identity.
+   */
+  transferLock(projectRoot, currentHolderTaskId, newTaskId, details = {}) {
+    if (!projectRoot) {
+      throw new Error('Project root is required for workspace locking.');
+    }
+    const key = this.normalizePath(projectRoot);
+    if (!this.locks.has(key)) {
+      const err = new Error(`Cannot transfer lock: Project root "${projectRoot}" is not currently locked.`);
+      err.statusCode = 404;
+      err.code = 'LOCK_NOT_FOUND';
+      throw err;
+    }
+
+    const existing = this.locks.get(key);
+    if (existing.taskId !== currentHolderTaskId) {
+      const err = new Error(
+        `Unauthorized lock transfer: Lock on "${projectRoot}" is held by "${existing.taskId}", not "${currentHolderTaskId}".`
+      );
+      err.statusCode = 403;
+      err.code = 'UNAUTHORIZED_LOCK_TRANSFER';
+      throw err;
+    }
+
+    existing.previousTaskId = existing.taskId;
+    existing.taskId = newTaskId;
+    existing.acquiredAt = Date.now();
+    existing.details = {
+      ...existing.details,
+      ...details,
+      transferredFrom: currentHolderTaskId,
+      transferredAt: Date.now()
+    };
+
+    return existing;
   }
 
   /**
@@ -124,6 +183,29 @@ class WorkspaceLockManager {
     if (!projectRoot) return null;
     const key = this.normalizePath(projectRoot);
     return this.locks.get(key) || null;
+  }
+
+  /**
+   * Reconciles in-memory locks against known active task IDs.
+   * Stale locks whose holder task is no longer running are safely evicted.
+   */
+  reconcileStaleLocks(activeTaskIds = []) {
+    const activeSet = new Set(activeTaskIds);
+    let evicted = 0;
+    for (const [key, lock] of this.locks.entries()) {
+      if (!activeSet.has(lock.taskId)) {
+        this.locks.delete(key);
+        evicted++;
+      }
+    }
+    return evicted;
+  }
+
+  /**
+   * Safely clears all locks (useful for test isolation or server reset).
+   */
+  clear() {
+    this.locks.clear();
   }
 }
 

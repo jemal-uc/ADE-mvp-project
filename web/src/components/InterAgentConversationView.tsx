@@ -253,6 +253,25 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
 
   useEffect(() => {
     loadConversationData();
+    (window as any).__adeSendChatMessage = (text: string) => {
+      setInputText(text);
+      sendConversationMessage(taskId, text, `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
+        .then((res) => {
+          if (res.suggestedAction === 'REQUEST_REVISION' || res.suggestedAction === 'CONFIRM_REVISION') {
+            setRevisionInstructions(text);
+            if (res.continuation) {
+              setRevisionPreview(res.continuation);
+            }
+            setShowRevisionModal(true);
+          }
+          loadConversationData();
+          onRefresh();
+        })
+        .catch(() => {});
+    };
+    return () => {
+      delete (window as any).__adeSendChatMessage;
+    };
   }, [taskId]);
 
   // When events prop updates, refresh timeline
@@ -319,8 +338,11 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
       const res = await sendConversationMessage(taskId, message, idempotencyKey);
       if (res.suggestedAction === 'APPROVE_RESULT') {
         setShowApprovalModal(true);
-      } else if (res.suggestedAction === 'REQUEST_REVISION') {
+      } else if (res.suggestedAction === 'REQUEST_REVISION' || res.suggestedAction === 'CONFIRM_REVISION') {
         setRevisionInstructions(message);
+        if (res.continuation) {
+          setRevisionPreview(res.continuation);
+        }
         setShowRevisionModal(true);
       } else if (res.suggestedAction === 'REJECT_RESULT') {
         setShowRejectionModal(true);
@@ -652,6 +674,68 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
                 style={{ fontSize: '0.8rem', padding: '0.4rem 0.8rem' }}
               >
                 ✕ Reject Result
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Disposition Banner when decision already recorded */}
+      {task?.humanDisposition && (
+        <div
+          style={{
+            backgroundColor:
+              task.humanDisposition === 'APPROVED'
+                ? 'rgba(16, 185, 129, 0.12)'
+                : task.humanDisposition === 'ACCEPTED_WITH_EXCEPTIONS'
+                ? 'rgba(245, 158, 11, 0.12)'
+                : 'rgba(239, 68, 68, 0.12)',
+            border: `1px solid ${
+              task.humanDisposition === 'APPROVED'
+                ? '#10b981'
+                : task.humanDisposition === 'ACCEPTED_WITH_EXCEPTIONS'
+                ? '#f59e0b'
+                : '#ef4444'
+            }`,
+            borderRadius: '8px',
+            padding: '0.85rem 1rem',
+            marginBottom: '1rem'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ fontSize: '1.2rem' }}>
+                  {task.humanDisposition === 'APPROVED' ? '✅' : task.humanDisposition === 'ACCEPTED_WITH_EXCEPTIONS' ? '⚠️' : '❌'}
+                </span>
+                <h3 style={{ margin: 0, color: task.humanDisposition === 'APPROVED' ? '#34d399' : task.humanDisposition === 'ACCEPTED_WITH_EXCEPTIONS' ? '#fbbf24' : '#f87171', fontSize: '1rem', fontWeight: 700 }}>
+                  Human Disposition: {task.humanDisposition}
+                </h3>
+              </div>
+              <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: '#e2e8f0' }}>
+                Technical Verdict: <strong>{task.analystVerification?.verdict || 'MISMATCH'}</strong>.
+                You can ask grounded questions or request follow-up revisions at any time.
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => handleQuickPrompt('Which tests actually ran?')}
+                style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem' }}
+              >
+                💬 Grounded Q&A
+              </button>
+              <button
+                className="btn btn-warning"
+                onClick={() => {
+                  setRevisionInstructions('');
+                  setRevisionPreview(null);
+                  setShowRevisionModal(true);
+                }}
+                style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem' }}
+              >
+                ⚡ Request Follow-up Revision
               </button>
             </div>
           </div>
@@ -1058,34 +1142,70 @@ export const InterAgentConversationView: React.FC<InterAgentConversationViewProp
               </>
             ) : (
               <>
-                <div style={{ backgroundColor: '#070b14', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', fontSize: '0.85rem' }}>
-                  <div style={{ color: '#fbbf24', fontWeight: 700, marginBottom: '0.4rem' }}>
-                    Scoped Plan Preview:
+                <div
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid #f59e0b',
+                    borderRadius: '6px',
+                    padding: '0.75rem 0.85rem',
+                    marginBottom: '0.85rem',
+                    fontSize: '0.82rem'
+                  }}
+                >
+                  <strong style={{ color: '#fbbf24' }}>Status: AWAITING_CONFIRMATION</strong>
+                  <p style={{ margin: '0.2rem 0 0', color: '#cbd5e1' }}>
+                    Execution has NOT started yet. Files will not be modified until you explicitly confirm below.
+                  </p>
+                </div>
+
+                <div
+                  style={{
+                    backgroundColor: '#070b14',
+                    padding: '0.85rem',
+                    borderRadius: '6px',
+                    marginBottom: '1rem',
+                    fontSize: '0.82rem',
+                    border: '1px solid var(--border-subtle)'
+                  }}
+                >
+                  <div style={{ marginBottom: '0.4rem' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>Assigned Agent:</span>{' '}
+                    <strong style={{ color: '#fff' }}>Implementation Worker (Google Antigravity CLI)</strong>
+                  </div>
+                  <div style={{ marginBottom: '0.4rem' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>Project Root:</span>{' '}
+                    <code style={{ color: 'var(--accent-cyan)' }}>{revisionPreview.reusedProjectRoot}</code>
+                  </div>
+                  <div style={{ marginBottom: '0.4rem' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>Scoped Target Files:</span>{' '}
+                    <code style={{ color: '#fff' }}>
+                      {revisionPreview.scopedPlan?.targetFiles?.join(', ') || 'Project root'}
+                    </code>
+                  </div>
+                  <div style={{ marginBottom: '0.4rem' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>Excluded Folders:</span>{' '}
+                    <span style={{ color: '#cbd5e1' }}>All parent directories (Strict Workspace Boundary)</span>
                   </div>
                   <div>
-                    <strong>Target Files:</strong> {revisionPreview.scopedPlan.targetFiles.join(', ') || 'N/A'}
-                  </div>
-                  <div style={{ marginTop: '0.3rem' }}>
-                    <strong>Reused Project Root:</strong> <code>{revisionPreview.reusedProjectRoot}</code>
-                  </div>
-                  <div style={{ marginTop: '0.3rem' }}>
-                    <strong>Existing Files Preserved:</strong> {revisionPreview.existingFilesCount} files
-                  </div>
-                  <div style={{ marginTop: '0.3rem', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
-                    Confirmation token expires at {new Date(revisionPreview.expiresAt).toLocaleTimeString()}
+                    <span style={{ color: 'var(--text-muted)' }}>Confirmation Token:</span>{' '}
+                    <code style={{ fontSize: '0.75rem' }}>{revisionPreview.confirmationToken?.substring(0, 16)}...</code>
                   </div>
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
                   <button className="btn btn-secondary" onClick={() => setRevisionPreview(null)} disabled={revisionLoading}>
-                    ← Edit Instructions
+                    EDIT REQUEST
+                  </button>
+                  <button className="btn btn-secondary" onClick={() => setShowRevisionModal(false)} disabled={revisionLoading}>
+                    CANCEL
                   </button>
                   <button
                     className="btn btn-primary"
                     onClick={handleConfirmRevisionExecution}
                     disabled={revisionLoading}
+                    style={{ fontWeight: 700 }}
                   >
-                    {revisionLoading ? 'Launching Worker...' : 'Confirm & Execute Revision'}
+                    {revisionLoading ? 'Launching Worker...' : 'CONFIRM REVISION'}
                   </button>
                 </div>
               </>

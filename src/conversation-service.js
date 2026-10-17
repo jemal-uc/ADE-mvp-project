@@ -17,7 +17,9 @@ const {
   getConversation,
   addConversationMessage,
   getConversationMessages,
-  getHumanDecisions
+  getHumanDecisions,
+  getTaskEvents,
+  listTaskContinuations
 } = require('./db');
 const { getInterAgentEvents, recordInterAgentEvent, eventBus, EVENT_CLASSES } = require('./events');
 const { defaultRegistry } = require('./registry');
@@ -42,6 +44,8 @@ class ConversationService {
     const convMessages = getConversationMessages(taskId, { afterSequence, limit, offset });
     const interAgentEvents = getInterAgentEvents(taskId, { afterSequence, limit, offset });
     const humanDecisions = getHumanDecisions(taskId);
+    const taskEvents = getTaskEvents(taskId);
+    const continuations = listTaskContinuations(taskId);
 
     // Unify all into a normalized timeline
     const timeline = [];
@@ -102,10 +106,46 @@ class ConversationService {
       });
     }
 
+    for (const tev of taskEvents) {
+      timeline.push({
+        id: `TEV-${tev.id}`,
+        source: 'task_event',
+        timestamp: tev.timestamp,
+        sequenceNumber: 1000 + tev.id,
+        senderType: 'SYSTEM',
+        senderRole: 'orchestrator',
+        messageType: tev.stage,
+        content: tev.message,
+        metadata: {
+          stage: tev.stage,
+          data: tev.data
+        }
+      });
+    }
+
+    for (const cont of continuations) {
+      timeline.push({
+        id: `CONT-${cont.id}`,
+        source: 'continuation',
+        timestamp: cont.createdAt,
+        sequenceNumber: 5000,
+        senderType: 'COORDINATOR',
+        senderRole: 'continuation-coordinator',
+        messageType: cont.continuationType,
+        content: `Continuation [${cont.id}]: Status ${cont.status}. ${cont.childTaskId ? `Spawned child task: ${cont.childTaskId}` : 'Preview generated, awaiting user confirmation.'}`,
+        metadata: {
+          continuationId: cont.id,
+          status: cont.status,
+          childTaskId: cont.childTaskId,
+          scopedPlan: cont.scopedPlan
+        }
+      });
+    }
+
     // Sort by timestamp then sequence
     timeline.sort((a, b) => {
-      const tA = new Date(a.timestamp).getTime();
-      const tB = new Date(b.timestamp).getTime();
+      const tA = new Date(a.timestamp).getTime() || 0;
+      const tB = new Date(b.timestamp).getTime() || 0;
       if (tA !== tB) return tA - tB;
       return (a.sequenceNumber || 0) - (b.sequenceNumber || 0);
     });
@@ -244,12 +284,39 @@ class ConversationService {
     }
 
     // Which tests ran?
-    if (q.includes('test') || q.includes('uji') || q.includes('passed')) {
-      if (testResults.status) {
-        const statusTag = testResults.passed ? '[VERIFIED]' : '[REPORTED]';
-        return `${statusTag} Test command: "${testResults.command || 'None'}"\nStatus: ${testResults.status}\nExit Code: ${testResults.exitCode}\nOutput:\n${testResults.output || 'No output recorded.'}`;
+    if (q.includes('test') || q.includes('uji') || q.includes('passed') || q.includes('ran')) {
+      const lines = [
+        `[VERIFIED] Test Execution Report for Task: ${task.id}`,
+        `Parent Task ID: ${task.parentTaskId || 'None (root task)'}`,
+        `Execution / Revision Round: ${task.revisionCount ?? 0}`
+      ];
+
+      lines.push('\n--- 1. Task Orchestration Automated Tests ---');
+      if (testResults.command || testResults.status) {
+        const statusTag = testResults.passed ? '[VERIFIED]' : (testResults.status === 'TEST_BLOCKED' ? '[NOT_EXECUTED]' : '[REPORTED]');
+        lines.push(`${statusTag} Runner Command: "${testResults.command || 'None configured'}"`);
+        lines.push(`Status: ${testResults.status || 'UNKNOWN'}`);
+        lines.push(`Exit Code: ${testResults.exitCode !== undefined ? testResults.exitCode : 'N/A'}`);
+        if (testResults.output) {
+          lines.push(`Output Summary: ${testResults.output.substring(0, 300)}`);
+        }
+      } else {
+        lines.push(`[NOT_EXECUTED] No automated test runner command was executed by the orchestrator during this task round.`);
       }
-      return `[NOT_EXECUTED] Automated test harness was not configured or not executed for this round.`;
+
+      lines.push('\n--- 2. Subsequent External Audits ---');
+      lines.push(`[VERIFIED] External audit tests (e.g. ad-hoc pytest, manual browser checks, or post-run verifications) are isolated external audits and NOT part of the automated task pipeline unless persisted into task_events or testResults.`);
+
+      lines.push('\n--- 3. Blocked / Unconfigured Tests ---');
+      if (!testResults.command) {
+        lines.push(`[NOT_EXECUTED] Test command was not configured in task specification (testCmd: ${task.testCmd || 'None'}).`);
+      } else if (testResults.status === 'TEST_BLOCKED') {
+        lines.push(`[NOT_EXECUTED] Automated test step was blocked: ${testResults.output || 'Prerequisites or dependencies missing.'}`);
+      } else {
+        lines.push(`[VERIFIED] No blocked test commands recorded for this execution.`);
+      }
+
+      return lines.join('\n');
     }
 
     // General fallback grounded summary

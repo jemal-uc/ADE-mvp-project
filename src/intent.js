@@ -73,7 +73,8 @@ const DESCRIPTIVE_ADJECTIVES_BLOCKLIST = new Set([
   // English hyphenated/compound adjectives & generic terms
   'real-world', 'end-to-end', 'full-stack', 'state-of-the-art', 'user-friendly',
   'cross-platform', 'long-running', 'high-level', 'low-level', 'built-in',
-  'app', 'src', 'source', 'test', 'tests', 'temp', 'tmp', 'dist', 'build'
+  'app', 'src', 'source', 'test', 'tests', 'temp', 'tmp', 'dist', 'build',
+  'continue', 'continuation', 'lanjut', 'lanjutkan'
 ]);
 
 /**
@@ -208,7 +209,10 @@ function extractTargetDirectory(prompt, productName) {
 
   // 2. If a specific product was requested (and not the generic fallback), derive slug
   if (productName && productName !== 'Software Application') {
-    return slugifyProjectName(productName);
+    const slug = slugifyProjectName(productName);
+    if (!DESCRIPTIVE_ADJECTIVES_BLOCKLIST.has(slug) && slug !== 'continue' && slug !== 'continuation') {
+      return slug;
+    }
   }
 
   return null;
@@ -227,7 +231,23 @@ function inferPlatform(stack, text) {
 
   if (hasBackend && hasFrontend) return 'fullstack';
   if (stack.includes('tauri') || stack.includes('electron') || lower.includes('desktop')) return 'desktop';
-  if (stack.includes('android') || stack.includes('flutter') || lower.includes('mobile')) return 'mobile';
+
+  // Do not treat "mobile view / mobile viewport / responsive on mobile" as mobile platform if no mobile framework is in stack
+  const isResponsiveWeb = (
+    lower.includes('viewport') ||
+    lower.includes('responsive') ||
+    lower.includes('layout') ||
+    lower.includes('css') ||
+    lower.includes('style') ||
+    lower.includes('overflow') ||
+    lower.includes('mobile screen') ||
+    lower.includes('mobile view')
+  ) && !stack.includes('android') && !stack.includes('flutter') && !stack.includes('react native') && !lower.includes('apk');
+
+  if (!isResponsiveWeb && (stack.includes('android') || stack.includes('flutter') || lower.includes('mobile app') || (lower.includes('mobile') && !hasFrontend && !hasBackend))) {
+    return 'mobile';
+  }
+
   if (hasFrontend || stack.includes('javascript') || stack.includes('typescript')) return 'web';
   if (hasBackend) return 'backend';
   if (stack.includes('rust') || stack.includes('go') || lower.includes('cli')) return 'cli';
@@ -474,5 +494,6 @@ module.exports = {
   extractTargetDirectory,
   slugifyProjectName,
   extractStackTokens,
-  computeIntentHash
+  computeIntentHash,
+  inferPlatform
 };

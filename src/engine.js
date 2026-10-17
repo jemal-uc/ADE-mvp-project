@@ -63,6 +63,7 @@ class OrchestrationEngine extends EventEmitter {
         this.lockManager.releaseMutationLock(projectRoot, taskId);
       } catch {}
     }
+    this.lockManager.releaseAllByTaskId(taskId);
     this.activeExecutions.delete(taskId);
   }
 
@@ -128,18 +129,20 @@ class OrchestrationEngine extends EventEmitter {
     const validated = this.validateTaskParams(params);
     const taskId = params.taskId || `TASK-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
 
-    const userIntent = createUserIntent(validated.taskPrompt, {
+    const userIntent = params.userIntent || createUserIntent(validated.taskPrompt, {
       workspace: validated.workspace
     });
-    const projectRoots = resolveProjectRoots(validated.workspace, validated.taskPrompt);
+    const projectRoots = params.projectRoots || resolveProjectRoots(validated.workspace, validated.taskPrompt);
 
-    let projectIntelligence = null;
-    try {
-      projectIntelligence = detectProjectIntelligence(validated.workspace, {
-        intent: userIntent,
-        projectRoot: projectRoots.projectRoot
-      });
-    } catch {}
+    let projectIntelligence = params.projectIntelligence || null;
+    if (!projectIntelligence) {
+      try {
+        projectIntelligence = detectProjectIntelligence(validated.workspace, {
+          intent: userIntent,
+          projectRoot: projectRoots.projectRoot
+        });
+      } catch {}
+    }
 
     const taskRecord = {
       id: taskId,
@@ -153,7 +156,9 @@ class OrchestrationEngine extends EventEmitter {
       revisionCount: 0,
       userIntent,
       projectRoots,
-      projectIntelligence
+      projectIntelligence,
+      parentTaskId: params.parentTaskId || null,
+      continuationId: params.continuationId || null
     };
 
     upsertTask(taskRecord);
@@ -395,7 +400,9 @@ class OrchestrationEngine extends EventEmitter {
 
     // Phase 10.10: Exclusive Workspace Mutation Lock
     this.lockManager.acquireMutationLock(projectRoots.projectRoot, taskId, {
-      taskPrompt: task.prompt
+      taskPrompt: task.prompt,
+      parentTaskId: task.parentTaskId,
+      continuationId: task.continuationId
     });
 
     let projectIntelligence = task.projectIntelligence;

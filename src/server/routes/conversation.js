@@ -112,14 +112,69 @@ async function conversationRoutes(fastify, options) {
       idempotencyKey
     });
 
+    let coordinatorReply = null;
+    let continuationPreview = null;
+
+    if (intent.intentType === INTENT_TYPES.REVISION_REQUEST || intent.intentType === INTENT_TYPES.FOLLOW_UP_FEATURE) {
+      const isFollowUp = intent.intentType === INTENT_TYPES.FOLLOW_UP_FEATURE;
+      try {
+        continuationPreview = await coordinator.previewRevision(id, message.trim(), { isFollowUp });
+        const replyText = `[REPORTED] ${isFollowUp ? 'Follow-up feature' : 'Revision'} request recognized: "${message.trim()}".\nContinuation preview generated (${continuationPreview.continuationId}).\nStatus: AWAITING_CONFIRMATION. Execution has NOT started yet. Please confirm to launch.\nScope: ${(continuationPreview.scopedPlan?.targetFiles || []).join(', ') || 'Project root'}\nProject Root: ${continuationPreview.reusedProjectRoot}`;
+
+        coordinatorReply = addConversationMessage({
+          taskId: id,
+          senderType: 'COORDINATOR',
+          senderRole: 'coordinator',
+          messageType: 'CONTINUATION_PREVIEW',
+          content: replyText,
+          metadata: {
+            continuationId: continuationPreview.continuationId,
+            confirmationToken: continuationPreview.confirmationToken,
+            status: 'AWAITING_CONFIRMATION',
+            scopedPlan: continuationPreview.scopedPlan
+          }
+        });
+      } catch (err) {
+        const errorText = `[REPORTED] Could not generate continuation preview: ${err.message}`;
+        coordinatorReply = addConversationMessage({
+          taskId: id,
+          senderType: 'COORDINATOR',
+          senderRole: 'coordinator',
+          messageType: 'ERROR',
+          content: errorText
+        });
+      }
+    } else if (intent.intentType === INTENT_TYPES.APPROVAL) {
+      coordinatorReply = addConversationMessage({
+        taskId: id,
+        senderType: 'COORDINATOR',
+        senderRole: 'coordinator',
+        messageType: 'APPROVAL_INSTRUCTION',
+        content: `[REPORTED] Approval intent recognized. Please review any open criteria and submit your decision using the "Approve Result" or "Accept With Exceptions" button in the Human Review panel.`
+      });
+    } else if (intent.intentType === INTENT_TYPES.REJECTION) {
+      coordinatorReply = addConversationMessage({
+        taskId: id,
+        senderType: 'COORDINATOR',
+        senderRole: 'coordinator',
+        messageType: 'REJECTION_INSTRUCTION',
+        content: `[REPORTED] Rejection intent recognized. Please confirm your rejection decision using the "Reject Result" button in the Human Review panel.`
+      });
+    }
+
     return {
       success: true,
       taskId: id,
       intent,
-      question: userMsg,
+      userMessage: userMsg,
+      coordinatorMessage: coordinatorReply,
+      continuation: continuationPreview,
       requiresConfirmation: intent.requiresConfirmation,
+      status: continuationPreview ? 'AWAITING_CONFIRMATION' : undefined,
       suggestedAction: intent.suggestedAction,
-      instructions: 'Action intent recognized. Please confirm via the corresponding action control.'
+      instructions: continuationPreview
+        ? 'Continuation preview generated. Execution has NOT started yet. Please review and confirm to launch.'
+        : 'Action intent recognized. Please confirm via the corresponding action control.'
     };
   });
 
@@ -224,9 +279,10 @@ async function conversationRoutes(fastify, options) {
       });
       return result;
     } catch (err) {
-      reply.code(400).send({
-        statusCode: 400,
-        error: 'ApprovalError',
+      const status = err.statusCode || 400;
+      reply.code(status).send({
+        statusCode: status,
+        error: err.code || 'ApprovalError',
         message: err.message
       });
     }
@@ -258,9 +314,10 @@ async function conversationRoutes(fastify, options) {
       });
       return result;
     } catch (err) {
-      reply.code(400).send({
-        statusCode: 400,
-        error: 'RejectionError',
+      const status = err.statusCode || 400;
+      reply.code(status).send({
+        statusCode: status,
+        error: err.code || 'RejectionError',
         message: err.message
       });
     }
