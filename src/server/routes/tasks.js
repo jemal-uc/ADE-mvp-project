@@ -19,6 +19,7 @@ const { getInterAgentEvents, eventBus } = require('../../events');
 const { getArtifact, listTaskArtifacts } = require('../../artifacts');
 const { defaultResumeEligibilityEvaluator } = require('../../resume-evaluator');
 const { defaultResumeCoordinator } = require('../../resume-coordinator');
+const { previewPreflightRecovery, confirmPreflightRecovery } = require('../../recovery-coordinator');
 
 async function taskRoutes(fastify, options) {
   /**
@@ -661,6 +662,63 @@ async function taskRoutes(fastify, options) {
       taskId: id,
       message: 'Resume preview cancelled.'
     };
+  });
+
+  /**
+   * POST /api/tasks/:id/recover/preview
+   * Previews recovery of a task that failed before implementation started (e.g. at preflight).
+   */
+  fastify.post('/api/tasks/:id/recover/preview', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+      return;
+    }
+
+    try {
+      const preview = await previewPreflightRecovery(id, req.body || {});
+      return preview;
+    } catch (err) {
+      reply.code(err.statusCode || 400).send({
+        statusCode: err.statusCode || 400,
+        error: err.code || 'RecoveryPreviewError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
+   * POST /api/tasks/:id/recover/confirm
+   * Confirms preflight recovery with single-use token and dispatches execution.
+   */
+  fastify.post('/api/tasks/:id/recover/confirm', async (req, reply) => {
+    const { id } = req.params;
+    const { token } = req.body || {};
+
+    if (!token || typeof token !== 'string') {
+      reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Field "token" is required for recovery confirmation.'
+      });
+      return;
+    }
+
+    try {
+      const result = await confirmPreflightRecovery(id, token, { engine });
+      return result;
+    } catch (err) {
+      reply.code(err.statusCode || 400).send({
+        statusCode: err.statusCode || 400,
+        error: err.code || 'RecoveryConfirmationError',
+        message: err.message
+      });
+    }
   });
 }
 

@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const { CODEX_EXE } = require('./config');
 const { defaultWorkspaceRegistry, SecurityError } = require('./workspace-registry');
+const { defaultProviderResolver, PROVIDER_FAILURES } = require('./provider-resolver');
 
 const CODEX_PREFLIGHT_STATUS = Object.freeze({
   VALID_GIT_REPO: 'VALID_GIT_REPO',
@@ -26,7 +27,13 @@ const CODEX_PREFLIGHT_STATUS = Object.freeze({
   UNAUTHORIZED_WORKSPACE: 'UNAUTHORIZED_WORKSPACE',
   UNSAFE_GIT_REPOSITORY: 'UNSAFE_GIT_REPOSITORY',
   MISSING_GIT: 'MISSING_GIT',
-  PROVIDER_AUTH_FAILURE: 'PROVIDER_AUTH_FAILURE'
+  PROVIDER_EXECUTABLE_NOT_FOUND: PROVIDER_FAILURES.PROVIDER_EXECUTABLE_NOT_FOUND,
+  PROVIDER_EXECUTABLE_INVALID: PROVIDER_FAILURES.PROVIDER_EXECUTABLE_INVALID,
+  PROVIDER_VERSION_UNSUPPORTED: PROVIDER_FAILURES.PROVIDER_VERSION_UNSUPPORTED,
+  PROVIDER_AUTH_REQUIRED: PROVIDER_FAILURES.PROVIDER_AUTH_REQUIRED,
+  PROVIDER_AUTH_FAILED: PROVIDER_FAILURES.PROVIDER_AUTH_FAILED,
+  PROVIDER_RUNTIME_UNAVAILABLE: PROVIDER_FAILURES.PROVIDER_RUNTIME_UNAVAILABLE,
+  PROVIDER_AUTH_FAILURE: 'PROVIDER_AUTH_FAILURE' // Kept for backward compatibility
 });
 
 class CodexPreflightError extends Error {
@@ -89,25 +96,70 @@ function checkCodexPreflight(workspacePath, options = {}) {
   }
 
   // 2. Verify Codex Executable & Provider Readiness
+  let resolvedCodexExe = codexExe;
   let codexExists = false;
-  if (codexExe && fs.existsSync(codexExe)) {
+
+  if (resolvedCodexExe && fs.existsSync(resolvedCodexExe)) {
     codexExists = true;
-  } else if (codexExe && !codexExe.includes('/') && !codexExe.includes('\\')) {
+  } else if (resolvedCodexExe && !resolvedCodexExe.includes('/') && !resolvedCodexExe.includes('\\')) {
     try {
-      const probeCmd = process.platform === 'win32' ? `where "${codexExe}"` : `which "${codexExe}"`;
-      execSync(probeCmd, { stdio: 'ignore' });
-      codexExists = true;
+      const probeCmd = process.platform === 'win32' ? `where.exe "${resolvedCodexExe}"` : `which "${resolvedCodexExe}"`;
+      const out = execSync(probeCmd, { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
+      const first = out.split(/\r?\n/)[0];
+      if (first && fs.existsSync(first)) {
+        resolvedCodexExe = fs.realpathSync.native(first);
+        codexExists = true;
+      }
     } catch {
       codexExists = false;
     }
   }
 
+  // If still not found and no explicit override was passed, try provider resolver directly
+  if (!codexExists && !options.executable) {
+    const res = defaultProviderResolver.resolveSync('codex');
+    if (res.ok && res.executablePath) {
+      resolvedCodexExe = res.canonicalPath || res.executablePath;
+      codexExists = true;
+    }
+  }
+
   if (!codexExists) {
     result.ok = false;
-    result.status = CODEX_PREFLIGHT_STATUS.PROVIDER_AUTH_FAILURE;
-    result.error = `OpenAI Codex CLI executable not found on disk or PATH: "${codexExe}". Provider authentication / runtime unavailable.`;
+    result.status = CODEX_PREFLIGHT_STATUS.PROVIDER_EXECUTABLE_NOT_FOUND;
+    result.failureCode = CODEX_PREFLIGHT_STATUS.PROVIDER_EXECUTABLE_NOT_FOUND;
+    result.auth = { status: 'UNKNOWN' };
+    result.error = `OpenAI Codex CLI executable not found on disk or PATH: "${resolvedCodexExe || 'unresolved'}". Provider executable unavailable.`;
     return result;
   }
+
+  // Validate extension and type
+  if (process.platform === 'win32') {
+    const ext = path.extname(resolvedCodexExe).toLowerCase();
+    if (ext !== '.exe' && ext !== '.cmd' && ext !== '.bat') {
+      result.ok = false;
+      result.status = CODEX_PREFLIGHT_STATUS.PROVIDER_EXECUTABLE_INVALID;
+      result.error = `OpenAI Codex CLI candidate "${resolvedCodexExe}" does not have a supported executable extension (.exe, .cmd, .bat).`;
+      return result;
+    }
+  }
+
+  try {
+    const stat = fs.statSync(resolvedCodexExe);
+    if (stat.isDirectory()) {
+      result.ok = false;
+      result.status = CODEX_PREFLIGHT_STATUS.PROVIDER_EXECUTABLE_INVALID;
+      result.error = `OpenAI Codex CLI candidate "${resolvedCodexExe}" is a directory, not an executable file.`;
+      return result;
+    }
+  } catch (err) {
+    result.ok = false;
+    result.status = CODEX_PREFLIGHT_STATUS.PROVIDER_EXECUTABLE_NOT_FOUND;
+    result.error = `OpenAI Codex CLI candidate "${resolvedCodexExe}" inaccessible: ${err.message}`;
+    return result;
+  }
+
+  result.codexExecutable = resolvedCodexExe;
 
   // 3. Verify Git Toolchain Presence
   let gitVersion = '';

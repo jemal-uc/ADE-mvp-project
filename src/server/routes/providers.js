@@ -18,6 +18,7 @@ const { storeSecret, deleteSecret } = require('../../vault');
 const { validateProviderUrl } = require('../middleware/ssrf');
 const { testConnection } = require('../../providers/client');
 const { discoverModels } = require('../../providers/discovery');
+const { defaultProviderResolver } = require('../../provider-resolver');
 
 const VALID_PROVIDER_TYPES = ['openai', 'gemini', 'anthropic', 'openai-compatible', 'local', 'cli'];
 
@@ -271,6 +272,112 @@ async function providerRoutes(fastify, options) {
         message: `Model discovery failed: ${err.message}`
       });
     }
+  });
+
+  /**
+   * GET /api/providers/runtimes
+   * Returns current CLI executable paths, versions, discovery sources, and health statuses.
+   */
+  fastify.get('/api/providers/runtimes', async (req, reply) => {
+    const codex = await defaultProviderResolver.checkHealth('codex');
+    const antigravity = await defaultProviderResolver.checkHealth('antigravity');
+    const auditLog = defaultProviderResolver.getAuditLog();
+
+    return {
+      success: true,
+      runtimes: [codex, antigravity],
+      auditLog: auditLog.slice(0, 10)
+    };
+  });
+
+  /**
+   * POST /api/providers/runtimes/:id/detect
+   * Safely scans known installation paths and PATH for candidates.
+   */
+  fastify.post('/api/providers/runtimes/:id/detect', async (req, reply) => {
+    const { id } = req.params;
+    if (id !== 'codex' && id !== 'antigravity') {
+      reply.code(400).send({ statusCode: 400, error: 'Bad Request', message: `Invalid provider "${id}". Supported: codex, antigravity.` });
+      return;
+    }
+
+    const candidates = await defaultProviderResolver.detectCandidates(id);
+    return {
+      success: true,
+      providerId: id,
+      count: candidates.length,
+      candidates
+    };
+  });
+
+  /**
+   * POST /api/providers/runtimes/:id/test
+   * Runs a bounded probe on an executable candidate path.
+   */
+  fastify.post('/api/providers/runtimes/:id/test', async (req, reply) => {
+    const { id } = req.params;
+    const { path: candidatePath } = req.body || {};
+
+    if (!candidatePath || typeof candidatePath !== 'string') {
+      reply.code(400).send({ statusCode: 400, error: 'Bad Request', message: 'Field "path" is required.' });
+      return;
+    }
+
+    const testRes = await defaultProviderResolver.testCandidate(candidatePath);
+    return {
+      success: testRes.ok,
+      providerId: id,
+      result: testRes
+    };
+  });
+
+  /**
+   * POST /api/providers/runtimes/:id/configure
+   * Configures a custom executable path or toggles automatic discovery.
+   */
+  fastify.post('/api/providers/runtimes/:id/configure', async (req, reply) => {
+    const { id } = req.params;
+    if (id !== 'codex' && id !== 'antigravity') {
+      reply.code(400).send({ statusCode: 400, error: 'Bad Request', message: `Invalid provider "${id}". Supported: codex, antigravity.` });
+      return;
+    }
+
+    try {
+      const result = await defaultProviderResolver.configureProvider(id, req.body || {});
+      return result;
+    } catch (err) {
+      reply.code(400).send({
+        statusCode: 400,
+        error: err.failureCode || 'ConfigurationError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
+   * POST /api/providers/runtimes/:id/reset
+   * Resets provider to automatic discovery mode.
+   */
+  fastify.post('/api/providers/runtimes/:id/reset', async (req, reply) => {
+    const { id } = req.params;
+    if (id !== 'codex' && id !== 'antigravity') {
+      reply.code(400).send({ statusCode: 400, error: 'Bad Request', message: `Invalid provider "${id}". Supported: codex, antigravity.` });
+      return;
+    }
+
+    const result = await defaultProviderResolver.resetProvider(id);
+    return result;
+  });
+
+  /**
+   * GET /api/providers/runtimes/audit-log
+   * Retrieves provider configuration history.
+   */
+  fastify.get('/api/providers/runtimes/audit-log', async (req, reply) => {
+    return {
+      success: true,
+      history: defaultProviderResolver.getAuditLog()
+    };
   });
 }
 

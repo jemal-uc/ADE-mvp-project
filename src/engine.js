@@ -56,6 +56,35 @@ const { saveExecutionCheckpoint, captureWorkspaceSnapshot } = require('./checkpo
 const { defaultResumeEligibilityEvaluator } = require('./resume-evaluator');
 const { defaultResumeCoordinator } = require('./resume-coordinator');
 
+class ProviderPreflightError extends Error {
+  constructor(message, providerId, code, details) {
+    super(message);
+    this.name = 'ProviderPreflightError';
+    this.providerId = providerId;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+async function runProviderPreflight(providers = ['codex', 'antigravity'], resolver = null) {
+  const { defaultProviderResolver, PROVIDER_FAILURES } = require('./provider-resolver');
+  const activeResolver = resolver || defaultProviderResolver;
+  const results = {};
+
+  for (const pId of providers) {
+    const res = await activeResolver.resolve(pId);
+    results[pId] = res;
+    if (!res.ok) {
+      const errCode = res.failureCode || PROVIDER_FAILURES.PROVIDER_EXECUTABLE_NOT_FOUND;
+      const providerName = pId === 'codex' ? 'OpenAI Codex CLI' : pId === 'antigravity' ? 'Google Antigravity CLI' : pId;
+      const errMsg = `Provider Preflight Check Failed [${errCode}]: Mandatory CLI provider ${providerName} is unavailable: ${res.error}`;
+      throw new ProviderPreflightError(errMsg, pId, errCode, { [pId]: res });
+    }
+  }
+
+  return { ok: true, results };
+}
+
 class OrchestrationEngine extends EventEmitter {
   constructor(registry = defaultRegistry, lockManager = defaultWorkspaceLockManager) {
     super();
@@ -481,6 +510,58 @@ class OrchestrationEngine extends EventEmitter {
     }
 
     try {
+      // -------------------------------------------------------------
+      // PREFLIGHT: Mandatory Provider Preflight Check (Phase 10.11.1)
+      // -------------------------------------------------------------
+      try {
+        await runProviderPreflight(['codex', 'antigravity']);
+      } catch (preflightErr) {
+        if (preflightErr instanceof ProviderPreflightError) {
+          const errCode = preflightErr.code;
+          const errMsg = preflightErr.message;
+          const failedProviderId = preflightErr.providerId;
+
+          if (attempt) {
+            updateExecutionAttempt(attempt.id, {
+              status: 'FAILED',
+              completedAt: new Date().toISOString(),
+              timeoutReason: errCode,
+              diagnostics: { error: errMsg, code: errCode, provider: failedProviderId }
+            });
+          }
+
+          validateTransition(task.status, TASK_STATES.FAILED);
+          const durationMs = Date.now() - startTime;
+          upsertTask({
+            id: taskId,
+            status: TASK_STATES.FAILED,
+            completedAt: new Date().toISOString(),
+            durationMs,
+            error: {
+              code: errCode,
+              name: 'ProviderPreflightError',
+              message: errMsg,
+              providerId: failedProviderId,
+              executablePath: preflightErr.details?.[failedProviderId]?.path || null,
+              details: preflightErr.details
+            }
+          });
+          emitEvent(TASK_STATES.FAILED, errMsg);
+          recordEvent({
+            eventType: EVENT_CLASSES.SYSTEM_EVENT,
+            senderAgentId: 'system',
+            senderRole: 'system',
+            recipientAgentId: 'user',
+            recipientRole: 'user',
+            message: errMsg,
+            payload: { code: errCode, failedProvider: failedProviderId },
+            executionStage: TASK_STATES.FAILED
+          });
+          return getTask(taskId);
+        }
+        throw preflightErr;
+      }
+
       let planResult;
       let contract;
       let validatedTargetFile;
@@ -1909,5 +1990,7 @@ const engine = new OrchestrationEngine();
 
 module.exports = {
   OrchestrationEngine,
-  engine
+  engine,
+  ProviderPreflightError,
+  runProviderPreflight
 };

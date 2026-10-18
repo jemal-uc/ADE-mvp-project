@@ -79,7 +79,7 @@ function detectProjectIntelligence(workspaceRoot, options = {}) {
   const targetRoot = (options.projectRoot && fs.existsSync(options.projectRoot))
     ? path.resolve(options.projectRoot)
     : path.resolve(workspaceRoot);
-  const intent = options.intent || null;
+  const intent = (options && options.intent) ? options.intent : (options && (options.deliverableType || options.intentId) ? options : null);
 
   const { root, files, directories } = scanWorkspaceInventory(targetRoot);
 
@@ -143,6 +143,13 @@ function detectProjectIntelligence(workspaceRoot, options = {}) {
     } else if (languages.includes('python')) {
       plannedProfileId = 'python-cli';
       plannedFramework = 'python-standard';
+    } else if (
+      intent.deliverableType === 'STATIC_WEBSITE' ||
+      languages.includes('html') ||
+      (intent.requiredStack || []).includes('html')
+    ) {
+      plannedProfileId = 'web-static-html';
+      plannedFramework = 'vanilla-html';
     }
   }
 
@@ -171,7 +178,10 @@ function detectProjectIntelligence(workspaceRoot, options = {}) {
   const hasFrontendDir = directories.includes('frontend') || files.some(f => f.startsWith('frontend/'));
   const hasReactInSub = files.some(f => f.includes('package.json') && readJsonSafe(path.join(root, f))?.dependencies?.react);
 
-  if ((hasBackendDir && hasFrontendDir) || (hasPyProject && (pkg?.dependencies?.react || hasReactInSub)) || (plannedProfileId === 'fullstack-fastapi-react')) {
+  if (plannedProfileId === 'web-static-html' || (intent && intent.deliverableType === 'STATIC_WEBSITE')) {
+    profileId = 'web-static-html';
+    framework = 'vanilla-html';
+  } else if ((hasBackendDir && hasFrontendDir) || (hasPyProject && (pkg?.dependencies?.react || hasReactInSub)) || (plannedProfileId === 'fullstack-fastapi-react')) {
     profileId = 'fullstack-fastapi-react';
     framework = 'fastapi+react';
   } else if (hasPubspec) {
@@ -199,12 +209,9 @@ function detectProjectIntelligence(workspaceRoot, options = {}) {
     profileId = 'node-backend-fastify';
     framework = pkg.dependencies?.fastify ? 'fastify' : 'express';
   } else if (files.includes('index.html') && !pkg) {
-    if (plannedProfileId && plannedProfileId !== 'web-static-html') {
+    if (plannedProfileId && plannedProfileId !== 'web-static-html' && plannedProfileId !== 'generic-polyglot') {
       profileId = plannedProfileId;
       framework = plannedFramework;
-    } else if (intent?.deliverableType === 'APPLICATION') {
-      profileId = 'generic-polyglot';
-      framework = 'generic';
     } else {
       profileId = 'web-static-html';
       framework = 'vanilla-html';
@@ -249,6 +256,7 @@ function detectProjectIntelligence(workspaceRoot, options = {}) {
   return {
     workspaceRoot: root,
     profileId,
+    projectType: profileId,
     profileName: profile.name,
     platform: profile.platform,
     primaryLanguage: profile.primaryLanguage,
@@ -270,5 +278,6 @@ function detectProjectIntelligence(workspaceRoot, options = {}) {
 
 module.exports = {
   detectProjectIntelligence,
+  detectProjectType: detectProjectIntelligence,
   scanWorkspaceInventory
 };

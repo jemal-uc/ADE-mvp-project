@@ -12,7 +12,8 @@ const DELIVERABLE_TYPES = Object.freeze({
   APPLICATION: 'APPLICATION',
   SCRIPT: 'SCRIPT',
   DOCUMENTATION: 'DOCUMENTATION',
-  CONTRACT_OR_SPEC: 'CONTRACT_OR_SPEC'
+  CONTRACT_OR_SPEC: 'CONTRACT_OR_SPEC',
+  STATIC_WEBSITE: 'STATIC_WEBSITE'
 });
 
 class InvalidPlanError extends Error {
@@ -136,6 +137,20 @@ function extractStackTokens(text) {
   if (/\bexpress(?:\.js)?\b/i.test(text)) { stack.add('express'); stack.add('node'); }
   if (/\bfastify\b/i.test(text)) { stack.add('fastify'); stack.add('node'); }
 
+  // HTML & CSS / Static Web (handles typos like 'standlone html')
+  if (
+    /\b(?:html|html5)\b|\.html?\b/i.test(text) ||
+    /\bstand?a?lone\s+html\b/i.test(text) ||
+    /\blanding\s+page\b/i.test(text) ||
+    /\bstatic\s+(?:website|site|web|html)\b/i.test(text) ||
+    /\bhalaman\s+(?:web\s+)?statis\b/i.test(text)
+  ) {
+    stack.add('html');
+  }
+  if (/\b(?:css|css3)\b|\.css\b/i.test(text)) {
+    stack.add('css');
+  }
+
   return Array.from(stack);
 }
 
@@ -232,6 +247,11 @@ function inferPlatform(stack, text) {
   if (hasBackend && hasFrontend) return 'fullstack';
   if (stack.includes('tauri') || stack.includes('electron') || lower.includes('desktop')) return 'desktop';
 
+  // Standalone HTML / Static Web
+  if (stack.includes('html') || lower.includes('landing page') || /\bstand?a?lone\s+html\b/i.test(text)) {
+    return 'web';
+  }
+
   // Do not treat "mobile view / mobile viewport / responsive on mobile" as mobile platform if no mobile framework is in stack
   const isResponsiveWeb = (
     lower.includes('viewport') ||
@@ -280,6 +300,17 @@ function inferDeliverableType(text) {
     return DELIVERABLE_TYPES.DOCUMENTATION;
   }
 
+  // Standalone HTML / Static Website (handles typos like 'standlone html')
+  if (
+    /\bstand?a?lone\s+html\b/i.test(text) ||
+    /\bstatic\s+(?:website|site|web|html)\b/i.test(text) ||
+    /\bhalaman\s+(?:web\s+)?statis\b/i.test(text) ||
+    /\bhtml\s+(?:murni|statis|baru|landing)\b/i.test(text) ||
+    (/\blanding\s+page\b/i.test(text) && !lower.includes('react') && !lower.includes('next') && !lower.includes('vue') && !lower.includes('fastapi') && !lower.includes('django'))
+  ) {
+    return DELIVERABLE_TYPES.STATIC_WEBSITE;
+  }
+
   if (
     (lower.includes('file .') || lower.includes('script') || lower.includes('skrip') || lower.includes('single file')) &&
     !lower.includes('aplikasi') &&
@@ -313,7 +344,7 @@ function computeIntentHash(intentData) {
  * Creates an immutable User Intent Specification from the user prompt.
  *
  * @param {string} prompt
- * @param {string} workspacePath
+ * @param {string} workspaceParam
  * @returns {object} Immutable User Intent Specification
  */
 function createUserIntent(prompt, workspaceParam = process.cwd()) {
@@ -347,18 +378,25 @@ function createUserIntent(prompt, workspaceParam = process.cwd()) {
   }
 
   const FRAMEWORK_SET = new Set(['fastapi', 'react', 'vue', 'nextjs', 'next', 'flutter', 'tauri', 'electron', 'sqlite', 'postgres', 'fastify', 'express']);
-  const LANGUAGE_SET = new Set(['python', 'typescript', 'javascript', 'rust', 'go', 'dotnet', 'kotlin', 'dart', 'c#']);
+  const LANGUAGE_SET = new Set(['python', 'typescript', 'javascript', 'rust', 'go', 'dotnet', 'kotlin', 'dart', 'c#', 'html', 'css']);
 
   const frameworks = requiredStack.filter(s => FRAMEWORK_SET.has(s));
   const languages = requiredStack.filter(s => LANGUAGE_SET.has(s));
-  const isMultiFile = deliverableType === DELIVERABLE_TYPES.APPLICATION || frameworks.length >= 2 || (frameworks.includes('react') && frameworks.includes('fastapi'));
+  const isMultiFile = (deliverableType === DELIVERABLE_TYPES.APPLICATION && deliverableType !== DELIVERABLE_TYPES.STATIC_WEBSITE) || frameworks.length >= 2 || (frameworks.includes('react') && frameworks.includes('fastapi'));
 
-  const completionRequirements = [
-    'Executable working application source code',
-    'Database initialization or schema persistence',
-    'Automated verification and test execution proof',
-    'No placeholder mockups or specification-only substitutions'
-  ];
+  const completionRequirements = deliverableType === DELIVERABLE_TYPES.STATIC_WEBSITE
+    ? [
+        'Executable working HTML5 structure with index.html',
+        'Modern responsive CSS layout and styling without broken assets',
+        'Browser-native execution with zero mandatory backend or database',
+        'No placeholder mockups or specification-only substitutions'
+      ]
+    : [
+        'Executable working application source code',
+        'Database initialization or schema persistence',
+        'Automated verification and test execution proof',
+        'No placeholder mockups or specification-only substitutions'
+      ];
 
   const prohibitedOperations = [
     'Modifying ADE Orchestrator source code',
@@ -380,6 +418,11 @@ function createUserIntent(prompt, workspaceParam = process.cwd()) {
     deliverableType,
     targetDirectory,
     authorizedWorkspace,
+    primaryLanguage: languages[0] || (deliverableType === DELIVERABLE_TYPES.STATIC_WEBSITE ? 'html' : 'polyglot'),
+    requiresDatabase: (deliverableType !== DELIVERABLE_TYPES.STATIC_WEBSITE) && (requiredStack.includes('sqlite') || requiredStack.includes('postgres') || frameworks.includes('fastapi') || frameworks.includes('express')),
+    requiresBackend: (deliverableType !== DELIVERABLE_TYPES.STATIC_WEBSITE) && (targetPlatform === 'fullstack' || frameworks.includes('fastapi') || frameworks.includes('express') || frameworks.includes('fastify')),
+    requiresAuth: requiredStack.includes('auth') || requiredStack.includes('login') || rawPrompt.toLowerCase().includes('login'),
+    hasExternalFiles: false,
     mandatoryFeatures: mandatoryFeatures.slice(0, 20),
     completionRequirements,
     prohibitedOperations,
@@ -489,6 +532,7 @@ module.exports = {
   DELIVERABLE_TYPES,
   InvalidPlanError,
   createUserIntent,
+  classifyIntent: createUserIntent,
   validatePlanAgainstIntent,
   extractProductName,
   extractTargetDirectory,

@@ -64,6 +64,31 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
   // 1. Explicit command takes precedence if specified
   if (explicitCmd && typeof explicitCmd === 'string' && explicitCmd.trim()) {
     const cmd = explicitCmd.trim();
+
+    // Guard: If explicit command is npm test but workspace lacks package.json, report actionable preflight error
+    if (cmd.toLowerCase().includes('npm') && !fs.existsSync(path.join(root, 'package.json'))) {
+      const errMsg = `Explicit test command "${cmd}" requires a Node.js project, but package.json not found in workspace "${root}". For static HTML projects, use HTML document validation instead of npm test.`;
+      const valRec = createValidationRecord({
+        status: VALIDATION_STATUSES.ENVIRONMENT_ERROR,
+        exitCode: 1,
+        output: errMsg,
+        command: cmd,
+        toolchain: 'node',
+        projectProfile: options.projectProfile || 'custom',
+        durationMs: 0
+      });
+      return {
+        status: TEST_STATUSES.TEST_ENVIRONMENT_ERROR,
+        passed: false,
+        command: cmd,
+        exitCode: 1,
+        durationMs: 0,
+        output: errMsg,
+        strategy: 'explicit_command_preflight_failed',
+        validationRecord: valRec
+      };
+    }
+
     const result = await runProcess(
       process.platform === 'win32' ? 'cmd.exe' : '/bin/sh',
       process.platform === 'win32' ? ['/c', cmd] : ['-c', cmd],
@@ -247,7 +272,13 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
     };
   }
 
-  // C. Fallback: No automated tests configured
+  // C. Static HTML Verification Strategy (Phase 10.11.1)
+  const isHtmlTarget = ext === '.html' || targetFiles.some(f => f.endsWith('.html')) || fs.existsSync(path.join(root, 'index.html'));
+  if (isHtmlTarget && !fs.existsSync(pkgJsonPath)) {
+    return await executeHtmlValidation(root, targetFiles, options);
+  }
+
+  // D. Fallback: No automated tests configured
   const valRec = createValidationRecord({
     status: VALIDATION_STATUSES.TEST_NOT_CONFIGURED,
     exitCode: 0,
@@ -269,9 +300,158 @@ async function executeTestStrategy(workspaceRoot, contract, explicitCmd = null, 
   };
 }
 
+/**
+ * Validates standalone HTML files, document structure, responsive viewport, and local assets.
+ *
+ * @param {string} root
+ * @param {string[]} targetFiles
+ * @param {object} options
+ * @returns {Promise<object>}
+ */
+async function executeHtmlValidation(root, targetFiles = [], options = {}) {
+  const htmlFiles = targetFiles.filter(f => f.endsWith('.html'));
+  const primaryHtml = htmlFiles[0] || (fs.existsSync(path.join(root, 'index.html')) ? 'index.html' : null);
+
+  const results = [];
+  let allPassed = true;
+
+  if (!primaryHtml) {
+    results.push('[FAIL] No HTML document found in target files or workspace (expected index.html).');
+    allPassed = false;
+  } else {
+    const fullPath = path.join(root, primaryHtml);
+    if (!fs.existsSync(fullPath)) {
+      results.push(`[FAIL] HTML file does not exist on disk: ${primaryHtml}`);
+      allPassed = false;
+    } else {
+      results.push(`[PASS] Required HTML file exists on disk: ${primaryHtml}`);
+      const content = fs.readFileSync(fullPath, 'utf8');
+
+      // 1. Structure check
+      const hasDoctype = /<!doctype\s+html/i.test(content);
+      const hasHtml = /<html[^>]*>[\s\S]*<\/html>/i.test(content);
+      const hasHead = /<head[^>]*>[\s\S]*<\/head>/i.test(content);
+      const hasBody = /<body[^>]*>[\s\S]*<\/body>/i.test(content);
+
+      if (hasDoctype && hasHtml && hasHead && hasBody) {
+        results.push('[PASS] HTML5 document structure is valid (DOCTYPE, html, head, body tags present).');
+      } else {
+        const missing = [];
+        if (!hasDoctype) missing.push('<!DOCTYPE html>');
+        if (!hasHtml) missing.push('<html>...</html>');
+        if (!hasHead) missing.push('<head>...</head>');
+        if (!hasBody) missing.push('<body>...</body>');
+        results.push(`[FAIL] Invalid HTML document structure. Missing: ${missing.join(', ')}`);
+        allPassed = false;
+      }
+
+      // 2. Responsive Viewport Check
+      const hasViewport = /<meta\s+[^>]*name=["']viewport["'][^>]*content=["'][^"']*width=device-width/i.test(content) ||
+                          /<meta\s+[^>]*content=["'][^"']*width=device-width[^"']*name=["']viewport["']/i.test(content);
+      if (hasViewport) {
+        results.push('[PASS] Responsive viewport meta tag configured for mobile and multi-device viewports.');
+      } else {
+        results.push('[WARN] Missing responsive viewport meta tag (<meta name="viewport" content="width=device-width, initial-scale=1.0">).');
+      }
+
+      // 3. Local asset resolution check
+      const htmlDir = path.dirname(fullPath);
+      const assetMatches = Array.from(content.matchAll(/<(?:link|script|img|source)\s+[^>]*(?:href|src)=["']([^"']+)["']/gi));
+      const missingAssets = [];
+      for (const m of assetMatches) {
+        const ref = m[1].trim();
+        // Skip remote URLs, hash anchors, data URIs, and protocol-relative links
+        if (/^(?:https?:|\/\/|data:|#|mailto:|tel:)/i.test(ref)) continue;
+        const assetPath = path.resolve(htmlDir, ref);
+        if (!fs.existsSync(assetPath)) {
+          missingAssets.push(ref);
+        }
+      }
+
+      if (missingAssets.length === 0) {
+        results.push('[PASS] All local asset references (styles, scripts, images) resolve cleanly.');
+      } else {
+        results.push(`[FAIL] Broken local asset references found: ${missingAssets.join(', ')}`);
+        allPassed = false;
+      }
+
+      // 4. JavaScript syntax check for local scripts
+      const jsFiles = targetFiles.filter(f => f.endsWith('.js'));
+      for (const jsFile of jsFiles) {
+        const jsFullPath = path.join(root, jsFile);
+        if (fs.existsSync(jsFullPath)) {
+          const res = await runProcess(
+            process.execPath, // node
+            ['--check', jsFullPath],
+            root,
+            { timeoutMs: 5000 }
+          );
+          if (res.code === 0) {
+            results.push(`[PASS] JavaScript syntax check passed: ${jsFile}`);
+          } else {
+            results.push(`[FAIL] JavaScript syntax error in ${jsFile}:\n${res.stderr || res.stdout}`);
+            allPassed = false;
+          }
+        }
+      }
+    }
+  }
+
+  const outputStr = results.join('\n');
+  const valRec = createValidationRecord({
+    status: allPassed ? VALIDATION_STATUSES.PASSED : VALIDATION_STATUSES.FAILED_ASSERTION,
+    exitCode: allPassed ? 0 : 1,
+    output: outputStr,
+    command: 'html-document-verification',
+    toolchain: 'browser_runtime',
+    projectProfile: 'web-static-html',
+    durationMs: 50
+  });
+
+  return {
+    status: allPassed ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
+    passed: allPassed,
+    totalChecks: results.length,
+    checks: results,
+    command: 'html-document-verification',
+    exitCode: allPassed ? 0 : 1,
+    durationMs: 50,
+    output: outputStr,
+    strategy: 'html_document_validation',
+    validationRecord: valRec
+  };
+}
+
+/**
+  * High-level validation runner accepting a task object or workspace root.
+  */
+async function runValidation(taskOrWorkspace, explicitCmd = null, options = {}) {
+  let workspaceRoot;
+  let contract = null;
+  let testCmd = explicitCmd;
+  let opts = options;
+
+  if (typeof taskOrWorkspace === 'object' && taskOrWorkspace !== null) {
+    workspaceRoot = taskOrWorkspace.workspace || taskOrWorkspace.workspaceRoot || process.cwd();
+    contract = taskOrWorkspace.contract || taskOrWorkspace;
+    testCmd = explicitCmd || taskOrWorkspace.testCmd || taskOrWorkspace.testCommand;
+    opts = { ...options, userIntent: taskOrWorkspace.userIntent };
+  } else {
+    workspaceRoot = taskOrWorkspace;
+  }
+
+  const result = await executeTestStrategy(workspaceRoot, contract, testCmd, opts);
+  if (result.status === TEST_STATUSES.TEST_ENVIRONMENT_ERROR) {
+    result.error = 'TEST_ENVIRONMENT_ERROR';
+  }
+  return result;
+}
+
 module.exports = {
   TEST_STATUSES,
   executeTestStrategy,
+  runValidation,
+  executeHtmlValidation,
   isDefaultNpmTestScript,
   findPythonTests,
   createValidationRecord,

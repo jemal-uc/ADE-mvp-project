@@ -787,6 +787,10 @@ function upsertTask(task, db = null) {
     );
   }
 
+  if (task.error === null) {
+    activeDb.prepare('UPDATE tasks SET error_json = NULL WHERE id = ?').run(task.id);
+  }
+
   return getTask(task.id, activeDb);
 }
 
@@ -2444,8 +2448,8 @@ function createResumeConfirmationToken(params, db = null) {
   `).run(
     token,
     params.taskId,
-    params.checkpointId,
-    params.projectRoot,
+    params.checkpointId || null,
+    params.projectRoot || null,
     JSON.stringify(params.budgetPolicy || {}),
     expiresAt,
     now
@@ -2464,7 +2468,7 @@ function createResumeConfirmationToken(params, db = null) {
 }
 
 function verifyAndConsumeResumeConfirmationToken(token, taskId, db = null) {
-  const activeDb = db || getDb();
+  const activeDb = (db && typeof db.prepare === 'function') ? db : getDb();
   activeDb.exec('BEGIN IMMEDIATE');
   try {
     const row = activeDb.prepare('SELECT * FROM resume_confirmation_tokens WHERE token = ? AND task_id = ?').get(token, taskId);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { TaskRecord, InterAgentEvent, ExecutionAttemptRecord, TaskCheckpointRecord, ResumePreviewResult } from '../api';
+import type { TaskRecord, InterAgentEvent, ExecutionAttemptRecord, TaskCheckpointRecord, ResumePreviewResult, PreflightRecoveryPreview } from '../api';
 import {
   fetchTaskDetail,
   cancelTask,
@@ -12,7 +12,9 @@ import {
   fetchTaskCheckpoints,
   previewResume,
   confirmResume,
-  cancelResume
+  cancelResume,
+  previewPreflightRecovery,
+  confirmPreflightRecovery
 } from '../api';
 import { InterAgentConversationView } from './InterAgentConversationView';
 import { ExecutionStatusPanel } from './ExecutionStatusPanel';
@@ -39,6 +41,10 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
   const [resumeLoading, setResumeLoading] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(false);
   const [resumePreview, setResumePreview] = useState<ResumePreviewResult | null>(null);
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
+  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [recoveryPreview, setRecoveryPreview] = useState<PreflightRecoveryPreview | null>(null);
+  const [recoveryConfirming, setRecoveryConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{
     type: 'success' | 'warning' | 'error' | 'info';
@@ -262,6 +268,74 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
     setResumePreview(null);
   };
 
+  const handleOpenPreflightRecovery = async () => {
+    if (!task) return;
+    setRecoveryLoading(true);
+    setActionFeedback(null);
+    try {
+      const preview = await previewPreflightRecovery(task.id);
+      if (preview.ok && preview.eligible) {
+        setRecoveryPreview(preview);
+        setShowRecoveryModal(true);
+      } else {
+        setActionFeedback({
+          type: 'warning',
+          title: 'Recovery Blocked',
+          message: preview.reason || 'Task is not eligible for preflight recovery.'
+        });
+      }
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Recovery Evaluation Failed',
+        message: err.message || 'Failed to evaluate preflight recovery eligibility.'
+      });
+    } finally {
+      setRecoveryLoading(false);
+    }
+  };
+
+  const handleConfirmPreflightRecovery = async () => {
+    if (!task || !recoveryPreview?.token) return;
+    setRecoveryConfirming(true);
+    setActionFeedback(null);
+    try {
+      const res = await confirmPreflightRecovery(task.id, recoveryPreview.token);
+      if (res.success) {
+        setShowRecoveryModal(false);
+        setRecoveryPreview(null);
+        setActionFeedback({
+          type: 'success',
+          title: 'Task Recovery Launched',
+          message: `Task ${task.id} has been re-queued with verified provider runtimes.`
+        });
+        const updated = await fetchTaskDetail(task.id);
+        if (updated?.task) setTask(updated.task);
+      }
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Recovery Failed',
+        message: err.message || 'Failed to confirm task recovery.'
+      });
+    } finally {
+      setRecoveryConfirming(false);
+    }
+  };
+
+  const isPreflightFailure = Boolean(
+    task &&
+    task.status === 'FAILED' &&
+    !task.plan &&
+    !task.gitDiff &&
+    (
+      (task.error as any)?.name === 'CodexPreflightError' ||
+      (task.error as any)?.name === 'ProviderPreflightError' ||
+      String(task.error?.code || '').startsWith('PROVIDER_') ||
+      (task.durationMs && task.durationMs < 10000)
+    )
+  );
+
   const isTerminal = task
     ? ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'BLOCKED', 'INTERRUPTED', 'NEEDS_HUMAN_REVIEW'].includes(task.status)
     : false;
@@ -361,6 +435,23 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
               {resumeLoading ? 'Evaluating...' : '⚡ Resume Task'}
             </button>
           )}
+          {isPreflightFailure && (
+            <button
+              className="btn"
+              onClick={handleOpenPreflightRecovery}
+              disabled={recoveryLoading}
+              style={{
+                fontSize: '0.82rem',
+                backgroundColor: '#2563eb',
+                borderColor: '#1d4ed8',
+                color: '#fff',
+                fontWeight: 700,
+                boxShadow: '0 0 10px rgba(37, 99, 235, 0.4)'
+              }}
+            >
+              {recoveryLoading ? 'Evaluating...' : '🔄 Recover Task'}
+            </button>
+          )}
           <button className="btn btn-secondary" onClick={() => fetchTaskDetail(taskId).then((r) => setTask(r.task))} style={{ fontSize: '0.82rem' }}>
             ↻ Refresh
           </button>
@@ -435,6 +526,57 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* Preflight Failure Banner (Prompting for Discovery / Configuration / Recovery) */}
+      {isPreflightFailure && (
+        <div
+          style={{
+            backgroundColor: 'rgba(239, 68, 68, 0.1)',
+            border: '1px solid #ef4444',
+            borderRadius: '8px',
+            padding: '1.25rem',
+            marginBottom: '1.5rem',
+            boxShadow: '0 4px 12px rgba(239, 68, 68, 0.15)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: '280px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.4rem' }}>
+                <span style={{ fontSize: '1.25rem' }}>⚠️</span>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#f87171', fontWeight: 700 }}>
+                  Provider Preflight Check Failed Before Implementation
+                </h3>
+              </div>
+              <p style={{ margin: '0 0 0.6rem 0', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                This task failed during initial environment preflight before the implementation worker executed. No workspace files were modified.
+              </p>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1', backgroundColor: 'rgba(0, 0, 0, 0.3)', padding: '0.6rem 0.8rem', borderRadius: '4px', fontFamily: 'monospace', marginBottom: '0.75rem' }}>
+                <div><strong>Error Code:</strong> {task?.error?.code || 'PREFLIGHT_FAILURE'}</div>
+                <div><strong>Message:</strong> {task?.error?.message || 'Provider CLI executable could not be resolved or failed preflight validation.'}</div>
+              </div>
+              <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                💡 <em>Resolution:</em> Verify that the provider CLI is installed or configure the path in <strong>Settings → Provider Runtime Settings</strong>, then click <strong>Recover Task</strong> below to re-queue execution.
+              </p>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <button
+                className="btn btn-primary"
+                onClick={handleOpenPreflightRecovery}
+                disabled={recoveryLoading}
+                style={{
+                  backgroundColor: '#2563eb',
+                  borderColor: '#1d4ed8',
+                  color: '#fff',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {recoveryLoading ? 'Evaluating...' : '🔄 Recover Task'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1448,6 +1590,130 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
                 }}
               >
                 {resumeLoading ? 'Launching Resumed Worker...' : 'Confirm & Launch Resumed Attempt'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Preflight Task Recovery Confirmation Modal */}
+      {showRecoveryModal && recoveryPreview && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem'
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: '10px',
+              padding: '1.5rem',
+              maxWidth: '680px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                🔄 Confirm Task Preflight Recovery
+              </h2>
+              <button
+                onClick={() => {
+                  setShowRecoveryModal(false);
+                  setRecoveryPreview(null);
+                }}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '1.2rem' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+              Review the verified provider status before re-queueing the task for execution.
+            </p>
+
+            {/* Task Details */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                📋 Task Details
+              </div>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>
+                <div><strong>Task ID:</strong> <code>{recoveryPreview.taskId}</code></div>
+                <div><strong>Workspace:</strong> <code>{recoveryPreview.preview?.workspace || task?.workspace}</code></div>
+                <div style={{ marginTop: '0.4rem', color: '#94a3b8' }}>
+                  <strong>Prompt:</strong> {recoveryPreview.preview?.prompt || task?.prompt}
+                </div>
+              </div>
+            </div>
+
+            {/* Runtime Provider Status */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.5rem' }}>
+                ⚙️ Verified Runtime Providers
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.82rem' }}>
+                {recoveryPreview.preview?.providers && Object.entries(recoveryPreview.preview.providers).map(([pId, pData]: [string, any]) => (
+                  <div key={pId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.4rem 0.6rem', backgroundColor: 'rgba(0, 0, 0, 0.25)', borderRadius: '4px' }}>
+                    <div>
+                      <strong style={{ color: '#fff', textTransform: 'uppercase' }}>{pId}</strong>:{' '}
+                      <span style={{ color: 'var(--text-secondary)' }}>{pData.version || 'Version detected'}</span>
+                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}><code>{pData.path || 'Auto-discovery'}</code></div>
+                    </div>
+                    <span className="badge badge-completed" style={{ fontSize: '0.72rem' }}>
+                      {pData.status || 'HEALTHY'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Recovery Safety Guarantee */}
+            <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1.25rem' }}>
+              <div style={{ fontWeight: 700, color: '#34d399', fontSize: '0.88rem', marginBottom: '0.3rem' }}>
+                🛡️ Safe Re-Execution Guarantee
+              </div>
+              <div style={{ fontSize: '0.82rem', color: '#a7f3d0' }}>
+                The historical failed record is preserved. A clean execution attempt will begin at Stage 1 (Planning) with verified provider executables. Single-use token: <code>{recoveryPreview.token}</code>.
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowRecoveryModal(false);
+                  setRecoveryPreview(null);
+                }}
+                disabled={recoveryConfirming}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleConfirmPreflightRecovery}
+                disabled={recoveryConfirming}
+                style={{
+                  backgroundColor: '#2563eb',
+                  borderColor: '#1d4ed8',
+                  color: '#fff',
+                  fontWeight: 700
+                }}
+              >
+                {recoveryConfirming ? 'Re-Queueing Task...' : 'Confirm & Re-Queue Task'}
               </button>
             </div>
           </div>

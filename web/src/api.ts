@@ -1333,4 +1333,217 @@ export async function cancelResume(taskId: string): Promise<{
   return res.json();
 }
 
+// -------------------------------------------------------------
+// Provider Runtime Discovery & Preflight Recovery (Phase 10.11.1)
+// -------------------------------------------------------------
+
+export interface ProviderRuntime {
+  providerId: 'codex' | 'antigravity';
+  status: 'HEALTHY' | 'DEGRADED' | 'UNAVAILABLE' | 'UNKNOWN';
+  executablePath: string | null;
+  canonicalPath: string | null;
+  source: 'USER_CONFIGURED' | 'ENV_VARIABLE' | 'SYSTEM_PATH' | 'KNOWN_INSTALLATION' | 'FALLBACK';
+  version: string | null;
+  checks: {
+    installation: { ok: boolean; error?: string };
+    version: { ok: boolean; version?: string; error?: string };
+    authentication: { ok: boolean; status: string; error?: string };
+    runtime: { ok: boolean; error?: string };
+  };
+  lastCheck: string;
+  lastFailure: string | null;
+  failureCode: string | null;
+  autoDiscover: boolean;
+}
+
+export interface ProviderCandidate {
+  path: string;
+  version: string | null;
+  mtimeMs?: number;
+  isCurrent: boolean;
+}
+
+export interface ProviderAuditEvent {
+  id: string;
+  providerId: string;
+  previousPath: string | null;
+  newPath: string | null;
+  source: string;
+  versionBefore: string | null;
+  versionAfter: string | null;
+  healthOutcome: string;
+  timestamp: string;
+  changedBy: string;
+}
+
+export interface PreflightRecoveryPreview {
+  ok: boolean;
+  eligible: boolean;
+  taskId: string;
+  token?: string;
+  expiresAt?: string;
+  reason?: string;
+  preview?: {
+    prompt: string;
+    workspace: string;
+    targetPlatform: string;
+    deliverableType: string;
+    externalFilesCount: number;
+    externalFiles: string[];
+    providers: {
+      codex: { path: string | null; version: string | null; status: string };
+      antigravity: { path: string | null; version: string | null; status: string };
+    };
+    originalFailure: {
+      code: string;
+      message?: string;
+      durationMs?: number;
+    };
+  };
+}
+
+export async function fetchProviderRuntimes(): Promise<{
+  success: boolean;
+  runtimes: ProviderRuntime[];
+  auditLog: ProviderAuditEvent[];
+}> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/providers/runtimes', { headers });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to fetch provider runtimes.');
+  }
+  return res.json();
+}
+
+export async function detectProviderCandidates(id: string): Promise<{
+  success: boolean;
+  providerId: string;
+  count: number;
+  candidates: ProviderCandidate[];
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/runtimes/${encodeURIComponent(id)}/detect`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({})
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to detect provider candidates.');
+  }
+  return res.json();
+}
+
+export async function testProviderCandidatePath(id: string, candidatePath: string): Promise<{
+  success: boolean;
+  providerId: string;
+  result: {
+    ok: boolean;
+    version: string | null;
+    canonicalPath: string | null;
+    error: string | null;
+    failureCode: string | null;
+  };
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/runtimes/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ path: candidatePath })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to test provider executable path.');
+  }
+  return res.json();
+}
+
+export async function configureProviderRuntime(
+  id: string,
+  params: { path?: string | null; autoDiscover?: boolean }
+): Promise<{
+  success: boolean;
+  health: ProviderRuntime;
+  auditEvent: ProviderAuditEvent;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/runtimes/${encodeURIComponent(id)}/configure`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params)
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to configure provider runtime.');
+  }
+  return res.json();
+}
+
+export async function resetProviderRuntime(id: string): Promise<{
+  success: boolean;
+  health: ProviderRuntime;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/providers/runtimes/${encodeURIComponent(id)}/reset`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({})
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to reset provider runtime.');
+  }
+  return res.json();
+}
+
+export async function fetchProviderAuditLog(): Promise<{
+  success: boolean;
+  history: ProviderAuditEvent[];
+}> {
+  const headers = await getHeaders();
+  const res = await fetch('/api/providers/runtimes/audit-log', { headers });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to fetch provider audit log.');
+  }
+  return res.json();
+}
+
+export async function previewPreflightRecovery(taskId: string): Promise<PreflightRecoveryPreview> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recover/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({})
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to preview task recovery.');
+  }
+  return res.json();
+}
+
+export async function confirmPreflightRecovery(
+  taskId: string,
+  token: string
+): Promise<{
+  success: boolean;
+  taskId: string;
+  attemptId: string;
+  status: string;
+}> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recover/confirm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token })
+  });
+  if (!res.ok) {
+    const err = await res.json();
+    throw new Error(err.message || 'Failed to confirm task recovery.');
+  }
+  return res.json();
+}
+
 
