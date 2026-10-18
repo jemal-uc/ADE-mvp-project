@@ -63,10 +63,17 @@ export const ExecutionStatusPanel: React.FC<ExecutionStatusPanelProps> = ({
       isPulsing = true;
     }
   } else if (task.status === 'COMPLETED') {
-    stageLabel = 'Completed and verified';
-    stageColor = '#34d399';
-    stageBg = 'rgba(16, 185, 129, 0.15)';
-    stageBorder = '#10b981';
+    if (task.verificationAssessment && !task.verificationAssessment.isConsistent) {
+      stageLabel = 'Completed (Verification Inconsistent)';
+      stageColor = '#fbbf24';
+      stageBg = 'rgba(245, 158, 11, 0.15)';
+      stageBorder = '#f59e0b';
+    } else {
+      stageLabel = 'Completed and verified';
+      stageColor = '#34d399';
+      stageBg = 'rgba(16, 185, 129, 0.15)';
+      stageBorder = '#10b981';
+    }
   } else if (task.status === 'IMPLEMENTING') {
     stageLabel = 'Worker implementing';
     stageColor = '#38bdf8';
@@ -130,7 +137,9 @@ export const ExecutionStatusPanel: React.FC<ExecutionStatusPanelProps> = ({
 
   // Last verified action
   let lastVerifiedAction = 'Task initialized and queued.';
-  if (task.analystVerification?.verdict) {
+  if (task.verificationAssessment && !task.verificationAssessment.isConsistent) {
+    lastVerifiedAction = `Verification Inconsistent: ${task.verificationAssessment.failureReason || task.verificationAssessment.gateStatus || 'Tests reported failure'} (${task.verificationAssessment.actionRequired})`;
+  } else if (task.analystVerification?.verdict) {
     lastVerifiedAction = `Analyst Gate: ${task.analystVerification.verdict} (${task.analystVerification.decisionExplanation?.summary || 'Verification completed'})`;
   } else if (task.testResults) {
     const testStatus = (task.testResults as any).status || (task.testResults.passed ? 'PASSED' : 'FAILED');

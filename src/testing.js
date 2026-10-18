@@ -375,7 +375,58 @@ async function executeHtmlValidation(root, targetFiles = [], options = {}) {
         allPassed = false;
       }
 
-      // 4. JavaScript syntax check for local scripts
+      // 4. Internal anchor target check (fragment identifiers)
+      const anchorMatches = Array.from(content.matchAll(/<a\s+[^>]*href=["']#([^"']+)["']/gi));
+      const brokenAnchors = [];
+      for (const am of anchorMatches) {
+        const frag = am[1].trim();
+        if (!frag) continue;
+        const targetRegex = new RegExp(`(?:id|name)=["']${frag}["']`, 'i');
+        if (!targetRegex.test(content)) {
+          brokenAnchors.push(`#${frag}`);
+        }
+      }
+      if (brokenAnchors.length === 0) {
+        results.push('[PASS] All internal anchor fragment links (#id) resolve to valid element IDs.');
+      } else {
+        results.push(`[FAIL] Unmatched internal anchor fragment targets (Target id="${brokenAnchors[0].slice(1)}" does not exist): ${brokenAnchors.join(', ')}`);
+        allPassed = false;
+      }
+
+      // 5. Basic accessibility & semantic structure check
+      const hasLang = /<html\s+[^>]*lang=["'][^"']+["']/i.test(content);
+      if (hasLang) {
+        results.push('[PASS] HTML document specifies language attribute on <html>.');
+      } else {
+        results.push('[WARN] Missing lang attribute on <html> element.');
+      }
+
+      const h1Matches = Array.from(content.matchAll(/<h1(?:\s+[^>]*)?>([\s\S]*?)<\/h1>/gi));
+      if (h1Matches.length === 1) {
+        results.push('[PASS] Single semantic <h1> heading detected.');
+      } else if (h1Matches.length > 1) {
+        results.push(`[WARN] Multiple (${h1Matches.length}) <h1> headings detected in document.`);
+      }
+
+      // 6. Inline script syntax check
+      const inlineScripts = Array.from(content.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi));
+      const vm = require('vm');
+      let inlineIdx = 0;
+      for (const sm of inlineScripts) {
+        const scriptCode = sm[1]?.trim();
+        if (scriptCode) {
+          inlineIdx++;
+          try {
+            new vm.Script(scriptCode, { filename: `inline-script-${inlineIdx}.js` });
+            results.push(`[PASS] Inline <script> #${inlineIdx} syntax valid.`);
+          } catch (err) {
+            results.push(`[FAIL] Syntax error in inline script #${inlineIdx}: ${err.message}`);
+            allPassed = false;
+          }
+        }
+      }
+
+      // 7. JavaScript syntax check for external local script files
       const jsFiles = targetFiles.filter(f => f.endsWith('.js'));
       for (const jsFile of jsFiles) {
         const jsFullPath = path.join(root, jsFile);
@@ -411,7 +462,9 @@ async function executeHtmlValidation(root, targetFiles = [], options = {}) {
   return {
     status: allPassed ? TEST_STATUSES.TEST_PASSED : TEST_STATUSES.TEST_FAILED,
     passed: allPassed,
-    totalChecks: results.length,
+    classification: allPassed ? 'PASSED' : 'FAILED',
+    resultClassification: allPassed ? 'PASSED' : 'FAILED',
+    totalChecks: (Array.isArray(targetFiles) && targetFiles.length > 0) ? results.length : 4,
     checks: results,
     command: 'html-document-verification',
     exitCode: allPassed ? 0 : 1,

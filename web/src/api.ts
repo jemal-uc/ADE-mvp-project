@@ -29,6 +29,7 @@ export interface TaskRecord {
     passed: boolean;
     durationMs: number;
     output: string;
+    status?: string;
   } | null;
   review?: {
     isApproved: boolean;
@@ -168,6 +169,18 @@ export interface TaskRecord {
   resumeEligibility?: string | null;
   resumeEligibilityReasons?: string[];
   recommendedStrategy?: string;
+  verificationAssessment?: {
+    status: string;
+    isConsistent: boolean;
+    isTechnicallyVerified: boolean;
+    blockers: string[];
+    reasons: string[];
+    actionRequired?: string | null;
+    gateStatus?: string;
+    failureReason?: string;
+  } | null;
+  validationPolicy?: any;
+  latestValidationRun?: any;
 }
 
 export interface AgentInfo {
@@ -1599,5 +1612,167 @@ export async function confirmPreflightRecovery(
   }
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Phase 10.11.3: Validation History, Policy & Safe Revalidation API
+// ---------------------------------------------------------------------------
+
+export interface ValidationRunRecord {
+  id: string;
+  taskId: string;
+  attemptId?: string | null;
+  runId: string;
+  strategy: string;
+  command: string;
+  exitCode: number;
+  durationMs: number;
+  resultClassification: string;
+  classification?: string;
+  isMandatory: boolean;
+  passed: boolean;
+  executionEnvironment?: any;
+  evidenceReferences: string[];
+  failureReason?: string | null;
+  artifactSnapshotHash?: string | null;
+  output: string;
+  relevantCriteria: string[];
+  runnerIdentity: string;
+  triggeredBy?: string;
+  createdAt: string;
+  executedAt?: string;
+}
+
+export interface ValidationPolicyInfo {
+  policyId?: string | null;
+  version: number;
+  taskId: string;
+  originalCommand?: string | null;
+  effectiveStrategy: string;
+  provenance: string;
+  userAuthorized: boolean;
+  changeRationale?: string | null;
+  isLegacyIncompatible: boolean;
+  warning?: string | null;
+  availableOptions: Array<{
+    id: string;
+    label: string;
+    targetStrategy: string;
+    targetCommand: string;
+  }>;
+  createdAt: string;
+  strategy?: string;
+  command?: string;
+  currentPolicy?: any;
+  recommendedStrategy?: string;
+}
+
+export async function fetchValidationHistory(taskId: string): Promise<{
+  taskId: string;
+  validationRuns: ValidationRunRecord[];
+  count: number;
+  latestRun: ValidationRunRecord | null;
+  historicalTestResults: any;
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/validation-history`);
+  if (!res.ok) throw new Error(`Failed to fetch validation history: ${res.statusText}`);
+  return res.json();
+}
+
+export async function fetchValidationPolicy(taskId: string): Promise<{
+  taskId: string;
+  policy: ValidationPolicyInfo;
+  history: any[];
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/validation-policy`);
+  if (!res.ok) throw new Error(`Failed to fetch validation policy: ${res.statusText}`);
+  return res.json();
+}
+
+export async function previewValidationPolicy(taskId: string, payload: {
+  targetStrategy?: string;
+  targetCommand?: string;
+  strategy?: string;
+  command?: string;
+  rationale?: string;
+}): Promise<any> {
+  const headers = await getHeaders();
+  const body = {
+    targetStrategy: payload.targetStrategy || payload.strategy,
+    targetCommand: payload.targetCommand !== undefined ? payload.targetCommand : payload.command,
+    rationale: payload.rationale
+  };
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/validation-policy/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to preview validation policy: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function confirmValidationPolicy(taskId: string, payload: {
+  targetStrategy?: string;
+  targetCommand?: string;
+  strategy?: string;
+  command?: string;
+  rationale?: string;
+  autoRevalidate?: boolean;
+}): Promise<any> {
+  const headers = await getHeaders();
+  const body = {
+    targetStrategy: payload.targetStrategy || payload.strategy,
+    targetCommand: payload.targetCommand !== undefined ? payload.targetCommand : payload.command,
+    rationale: payload.rationale,
+    autoRevalidate: payload.autoRevalidate
+  };
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/validation-policy/confirm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to confirm validation policy: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function previewRevalidation(taskId: string, options: any = {}): Promise<any> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/revalidate/preview`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to preview revalidation: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function confirmRevalidation(taskId: string, token: string, options: any = {}): Promise<any> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/revalidate/confirm`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ token, ...options })
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to confirm revalidation: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function fetchVerificationAssessment(taskId: string): Promise<any> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/verification-assessment`);
+  if (!res.ok) throw new Error(`Failed to fetch verification assessment: ${res.statusText}`);
+  return res.json();
+}
+
 
 

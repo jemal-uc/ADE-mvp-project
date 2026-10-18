@@ -261,6 +261,7 @@ module.exports = {
   sanitizeAndBoundPayload,
   validateEventSchema,
   recordInterAgentEvent,
+  recordEvent: recordInterAgentEvent,
   getInterAgentEvents,
   eventBus
 };

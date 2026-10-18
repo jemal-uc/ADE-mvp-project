@@ -353,7 +353,7 @@ class EvidenceManifest {
             targetReq.observedResult = ev.evidence || 'Criterion marked unsatisfied by Analyst Verification Gate.';
             targetReq.confidenceLimitations = analystVerification.decisionExplanation?.summary || 'Defect identified during Analyst verification.';
             targetReq.responsibleValidator = 'AnalystVerificationGate';
-          } else if (targetReq.coverageStatus !== COVERAGE_STATUSES.VERIFIED) {
+          } else if (targetReq.coverageStatus !== COVERAGE_STATUSES.VERIFIED && targetReq.coverageStatus !== COVERAGE_STATUSES.BLOCKED) {
             targetReq.coverageStatus = COVERAGE_STATUSES.VERIFIED;
             targetReq.observedResult = ev.evidence || targetReq.observedResult;
             targetReq.responsibleValidator = 'AnalystVerificationGate';

@@ -56,6 +56,9 @@ const { deriveExecutionBudget } = require('./execution-budget');
 const { saveExecutionCheckpoint, captureWorkspaceSnapshot } = require('./checkpoint-service');
 const { defaultResumeEligibilityEvaluator } = require('./resume-evaluator');
 const { defaultResumeCoordinator } = require('./resume-coordinator');
+const { defaultCompletionGateEvaluator } = require('./completion-gate');
+const { createValidationResult } = require('./validation/result-model');
+const { insertValidationRun } = require('./db');
 
 class ProviderPreflightError extends Error {
   constructor(message, providerId, code, details) {
@@ -1397,6 +1400,26 @@ class OrchestrationEngine extends EventEmitter {
 
         const validationSummary = evidenceManifest.summarize();
 
+        try {
+          let classification = 'FAILED';
+          if (testEvidence.passed) classification = 'PASSED';
+          else if (testEvidence.status === TEST_STATUSES.TEST_ENVIRONMENT_ERROR) classification = 'TEST_ENVIRONMENT_ERROR';
+          else if (testEvidence.status === TEST_STATUSES.TEST_NOT_CONFIGURED) classification = 'SKIPPED_NOT_APPLICABLE';
+
+          insertValidationRun(createValidationResult({
+            taskId,
+            attemptId: attempt?.id,
+            strategy: testEvidence.strategy || 'automated_test',
+            command: testEvidence.command || 'none',
+            exitCode: testEvidence.exitCode !== undefined ? testEvidence.exitCode : (testEvidence.passed ? 0 : 1),
+            durationMs: testEvidence.durationMs || 0,
+            resultClassification: classification,
+            output: testEvidence.output || '',
+            relevantCriteria: activeContract.acceptanceCriteria || [],
+            runnerIdentity: 'OrchestrationEngine'
+          }));
+        } catch {}
+
         upsertTask({
           id: taskId,
           testResults: testEvidence,
@@ -1660,13 +1683,19 @@ class OrchestrationEngine extends EventEmitter {
           }
         }
 
-        // Strict Orchestrator Test Policy: If tests explicitly ran and failed, override approval
-        if (testEvidence && testEvidence.status === TEST_STATUSES.TEST_FAILED) {
+        // Strict Orchestrator Test Policy: If tests explicitly ran and failed or had environment error, override approval
+        const testHasFailed = testEvidence && (
+          testEvidence.status === TEST_STATUSES.TEST_FAILED ||
+          testEvidence.status === TEST_STATUSES.TEST_ENVIRONMENT_ERROR ||
+          testEvidence.passed === false
+        );
+        if (testHasFailed) {
           isApproved = false;
           reviewStatus = 'FAILED';
           if (reviewResult.review) {
             reviewResult.review.isApproved = false;
             reviewResult.review.reviewStatus = 'FAILED';
+            reviewResult.review.qaVerdict = `[MANDATORY TEST FAILURE] Automated test evidence reported ${testEvidence.status} (exit ${testEvidence.exitCode}). ${reviewResult.review.qaVerdict || ''}`.trim();
           }
         }
 
@@ -1730,10 +1759,32 @@ class OrchestrationEngine extends EventEmitter {
       } // End of while revision loop
 
       // -------------------------------------------------------------
-      // FINAL RESOLUTION
+      // FINAL RESOLUTION (Phase 10.11.3 Completion Gate Verification)
       // -------------------------------------------------------------
       const totalDurationMs = Date.now() - executionContext.startTime;
       const currentTaskStatus = getTask(taskId).status;
+
+      const gateDecision = defaultCompletionGateEvaluator.evaluate({
+        task: getTask(taskId),
+        contract: activeContract,
+        testResults: lastTestEvidence,
+        analystVerification: lastVerification,
+        qaReview: lastReview,
+        evidenceManifest: evidenceManifest?.toJSON(),
+        scope: lastScope
+      });
+
+      if (!gateDecision.isTechnicallyVerified) {
+        isApproved = false;
+        if (!terminalReason) {
+          terminalReason = gateDecision.gateStatus;
+        }
+      }
+
+      upsertTask({
+        id: taskId,
+        verificationAssessment: gateDecision.verificationAssessment
+      });
 
       if (isApproved) {
         validateTransition(currentTaskStatus, TASK_STATES.COMPLETED);

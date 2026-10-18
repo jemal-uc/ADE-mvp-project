@@ -1,5 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import type { TaskRecord, InterAgentEvent, ExecutionAttemptRecord, TaskCheckpointRecord, ResumePreviewResult, PreflightRecoveryPreview } from '../api';
+import type {
+  TaskRecord,
+  InterAgentEvent,
+  ExecutionAttemptRecord,
+  TaskCheckpointRecord,
+  ResumePreviewResult,
+  PreflightRecoveryPreview,
+  ValidationRunRecord,
+  ValidationPolicyInfo
+} from '../api';
 import {
   fetchTaskDetail,
   cancelTask,
@@ -14,7 +23,12 @@ import {
   confirmResume,
   cancelResume,
   previewPreflightRecovery,
-  confirmPreflightRecovery
+  confirmPreflightRecovery,
+  previewRevalidation,
+  confirmRevalidation,
+  fetchValidationHistory,
+  fetchValidationPolicy,
+  confirmValidationPolicy
 } from '../api';
 import { InterAgentConversationView } from './InterAgentConversationView';
 import { ExecutionStatusPanel } from './ExecutionStatusPanel';
@@ -45,6 +59,22 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
   const [recoveryPreview, setRecoveryPreview] = useState<PreflightRecoveryPreview | null>(null);
   const [recoveryConfirming, setRecoveryConfirming] = useState(false);
+
+  // Phase 10.11.3: Revalidation & Validation Policy State
+  const [validationHistory, setValidationHistory] = useState<ValidationRunRecord[]>([]);
+  const [revalidationLoading, setRevalidationLoading] = useState(false);
+  const [showRevalidationModal, setShowRevalidationModal] = useState(false);
+  const [revalidationPreview, setRevalidationPreview] = useState<any>(null);
+  const [revalidating, setRevalidating] = useState(false);
+
+  const [policyLoading, setPolicyLoading] = useState(false);
+  const [showPolicyModal, setShowPolicyModal] = useState(false);
+  const [policyInfo, setPolicyInfo] = useState<ValidationPolicyInfo | null>(null);
+  const [selectedStrategy, setSelectedStrategy] = useState<string>('html_document_validation');
+  const [customCommand, setCustomCommand] = useState<string>('');
+  const [autoRevalidate, setAutoRevalidate] = useState<boolean>(true);
+  const [policyConfirming, setPolicyConfirming] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<{
     type: 'success' | 'warning' | 'error' | 'info';
@@ -78,6 +108,10 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
 
     fetchTaskCheckpoints(taskId)
       .then((res) => setCheckpoints(res.checkpoints || []))
+      .catch(() => {});
+
+    fetchValidationHistory(taskId)
+      .then((res) => setValidationHistory(res.validationRuns || []))
       .catch(() => {});
 
     // Connect SSE live stream
@@ -322,6 +356,108 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
       setRecoveryConfirming(false);
     }
   };
+
+  const handleOpenRevalidation = async () => {
+    setRevalidationLoading(true);
+    setActionFeedback(null);
+    try {
+      const preview = await previewRevalidation(taskId);
+      setRevalidationPreview(preview);
+      setShowRevalidationModal(true);
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Revalidation Preview Failed',
+        message: err.message || 'Failed to generate revalidation preview.'
+      });
+    } finally {
+      setRevalidationLoading(false);
+    }
+  };
+
+  const handleConfirmRevalidation = async () => {
+    if (!revalidationPreview || revalidating) return;
+    setRevalidating(true);
+    setActionFeedback(null);
+    try {
+      const res = await confirmRevalidation(taskId, revalidationPreview.revalidationToken, { dryRun: false });
+      setShowRevalidationModal(false);
+      setRevalidationPreview(null);
+      setActionFeedback({
+        type: res.run?.passed ? 'success' : 'warning',
+        title: res.run?.passed ? 'Revalidation Completed (Passed)' : 'Revalidation Completed (Issues Found)',
+        message: `Validation run completed with status ${res.run?.status || 'COMPLETED'} (${res.assessment?.status || 'Assessed'}).`
+      });
+      const updated = await fetchTaskDetail(taskId);
+      if (updated?.task) setTask(updated.task);
+      fetchValidationHistory(taskId).then((r) => setValidationHistory(r.validationRuns || [])).catch(() => {});
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Revalidation Failed',
+        message: err.message || 'Failed to execute revalidation.'
+      });
+    } finally {
+      setRevalidating(false);
+    }
+  };
+
+  const handleOpenPolicyModal = async () => {
+    setPolicyLoading(true);
+    setActionFeedback(null);
+    try {
+      const res = await fetchValidationPolicy(taskId);
+      setPolicyInfo(res.policy);
+      setSelectedStrategy(res.policy.effectiveStrategy || res.policy.strategy || 'html_document_validation');
+      setCustomCommand(res.policy.originalCommand || res.policy.command || '');
+      setShowPolicyModal(true);
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Failed to Fetch Policy',
+        message: err.message || 'Could not load task validation policy.'
+      });
+    } finally {
+      setPolicyLoading(false);
+    }
+  };
+
+  const handleConfirmPolicy = async () => {
+    setPolicyConfirming(true);
+    setActionFeedback(null);
+    try {
+      const res = await confirmValidationPolicy(taskId, {
+        strategy: selectedStrategy,
+        command: customCommand,
+        autoRevalidate
+      });
+      setShowPolicyModal(false);
+      setPolicyInfo(null);
+      setActionFeedback({
+        type: 'success',
+        title: 'Validation Policy Updated',
+        message: `Validation policy updated to "${res.policy?.strategy || selectedStrategy}".${autoRevalidate ? ' Auto-revalidation triggered.' : ''}`
+      });
+      const updated = await fetchTaskDetail(taskId);
+      if (updated?.task) setTask(updated.task);
+      fetchValidationHistory(taskId).then((r) => setValidationHistory(r.validationRuns || [])).catch(() => {});
+    } catch (err: any) {
+      setActionFeedback({
+        type: 'error',
+        title: 'Policy Update Failed',
+        message: err.message || 'Failed to update validation policy.'
+      });
+    } finally {
+      setPolicyConfirming(false);
+    }
+  };
+
+  const isVerificationInconsistent = Boolean(
+    task && (
+      (task.verificationAssessment && !task.verificationAssessment.isConsistent) ||
+      (task.status === 'COMPLETED' && task.testResults && (!task.testResults.passed || task.testResults.status === 'TEST_FAILED' || task.testResults.status === 'TEST_ENVIRONMENT_ERROR'))
+    )
+  );
 
   const isPreflightFailure = Boolean(
     task &&
@@ -650,6 +786,77 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
         </div>
       )}
 
+      {/* Verification Inconsistency Banner (Phase 10.11.3) */}
+      {isVerificationInconsistent && (
+        <div
+          style={{
+            backgroundColor: 'rgba(245, 158, 11, 0.1)',
+            border: '1px solid #f59e0b',
+            borderRadius: '8px',
+            padding: '1.25rem',
+            marginBottom: '1.5rem',
+            boxShadow: '0 4px 12px rgba(245, 158, 11, 0.15)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: '280px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '1.25rem' }}>⚠️</span>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#fbbf24', fontWeight: 700 }}>
+                  Verification Evidence Inconsistency Detected
+                </h3>
+                <span className="badge" style={{ backgroundColor: '#78350f', color: '#fde68a', border: '1px solid #d97706', fontSize: '0.75rem' }}>
+                  {task?.verificationAssessment?.status || 'CURRENT_VERIFICATION_INCONSISTENT'}
+                </span>
+                <span className="badge" style={{ backgroundColor: 'rgba(239, 68, 68, 0.2)', color: '#f87171', border: '1px solid #ef4444', fontSize: '0.75rem' }}>
+                  {task?.verificationAssessment?.gateStatus || 'VALIDATION_ENVIRONMENT_ERROR'}
+                </span>
+              </div>
+              <p style={{ margin: '0 0 0.6rem 0', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                This task was historically marked completed, but technical verification evidence contradicts this status.
+                {task?.verificationAssessment?.failureReason ? ` Reason: ${task.verificationAssessment.failureReason}` : ' Mandatory automated test suite failed or encountered environment issues.'}
+              </p>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1', backgroundColor: 'rgba(0, 0, 0, 0.35)', padding: '0.6rem 0.8rem', borderRadius: '4px', fontFamily: 'monospace', marginBottom: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.4rem' }}>
+                <div><strong>Historical Status:</strong> {task?.status}</div>
+                <div><strong>Technically Verified:</strong> {task?.verificationAssessment?.isTechnicallyVerified ? 'YES' : 'NO'}</div>
+                <div><strong>Configured Test:</strong> <code>{task?.testCmd || 'npm test'}</code></div>
+                <div><strong>Action Required:</strong> {task?.verificationAssessment?.actionRequired || 'REVALIDATION_REQUIRED'}</div>
+              </div>
+              <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                💡 <em>Resolution:</em> Revalidate the deliverable using read-only checks, or adjust the validation policy to match the static website contract.
+              </p>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <button
+                className="btn btn-primary"
+                onClick={handleOpenRevalidation}
+                disabled={revalidationLoading}
+                style={{
+                  backgroundColor: '#f59e0b',
+                  borderColor: '#d97706',
+                  color: '#000',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {revalidationLoading ? 'Evaluating...' : '⚡ Revalidate Task'}
+              </button>
+              <button
+                className="btn btn-secondary"
+                onClick={handleOpenPolicyModal}
+                disabled={policyLoading}
+                style={{
+                  fontSize: '0.82rem',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {policyLoading ? 'Loading...' : '📋 Review Validation Policy'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Stepper Progress Bar */}
       <div className="stepper-container">
         {STEPS.map((step, idx) => {
@@ -698,7 +905,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
             } else if (step === 'TESTING') {
               if (task.status === 'TESTING') {
                 statusClass = 'active';
-              } else if (task.status === 'FAILED' && task.testResults && !task.testResults.passed) {
+              } else if (task.testResults && (!task.testResults.passed || task.testResults.status === 'TEST_FAILED' || task.testResults.status === 'TEST_ENVIRONMENT_ERROR')) {
                 statusClass = 'failed';
               } else if (task.testResults || ['REVIEWING', 'COMPLETED', 'NEEDS_HUMAN_REVIEW'].includes(task.status)) {
                 statusClass = 'completed';
@@ -1053,45 +1260,225 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
       )}
 
       {activeTab === 'tests' && (
-        <div className="card">
-          <div className="card-title">Automated Verification Evidence</div>
-          {task?.testResults ? (
-            <div>
-              <div style={{ display: 'flex', gap: '2rem', marginBottom: '1rem' }}>
-                <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Command:</span>{' '}
-                  <code>{task.testResults.command}</code>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Result:</span>{' '}
-                  <span className={`badge ${task.testResults.passed ? 'badge-completed' : 'badge-failed'}`}>
-                    {task.testResults.passed ? 'PASSED (Exit 0)' : `FAILED (Exit ${task.testResults.exitCode})`}
-                  </span>
-                </div>
-                <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Duration:</span>{' '}
-                  {(task.testResults.durationMs / 1000).toFixed(1)}s
-                </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* Card 1: Verification Assessment & Completion Gate */}
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div className="card-title" style={{ margin: 0 }}>Verification Assessment & Completion Gate</div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleOpenRevalidation}
+                  disabled={revalidationLoading}
+                  style={{
+                    fontSize: '0.82rem',
+                    backgroundColor: '#f59e0b',
+                    borderColor: '#d97706',
+                    color: '#000',
+                    fontWeight: 700
+                  }}
+                >
+                  {revalidationLoading ? 'Evaluating...' : '⚡ Revalidate Task'}
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  onClick={handleOpenPolicyModal}
+                  disabled={policyLoading}
+                  style={{ fontSize: '0.82rem' }}
+                >
+                  {policyLoading ? 'Loading...' : '📋 Configure Policy'}
+                </button>
               </div>
-
-              <pre
-                style={{
-                  backgroundColor: '#050811',
-                  padding: '1rem',
-                  borderRadius: '6px',
-                  border: '1px solid var(--border-color)',
-                  color: '#e2e8f0',
-                  fontSize: '0.85rem',
-                  maxHeight: '350px',
-                  overflowY: 'auto'
-                }}
-              >
-                {task.testResults.output || 'No test output captured.'}
-              </pre>
             </div>
-          ) : (
-            <div style={{ color: 'var(--text-muted)', padding: '2rem', textAlign: 'center' }}>
-              {task?.testCmd ? 'Automated test suite has not run yet.' : 'No automated test command configured for this task.'}
+
+            {task?.verificationAssessment ? (
+              <div>
+                <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+                  <div style={{ padding: '0.75rem 1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Assessment Status</div>
+                    <div style={{
+                      fontSize: '1rem',
+                      fontWeight: 700,
+                      color: task.verificationAssessment.isConsistent ? '#34d399' : '#f59e0b'
+                    }}>
+                      {task.verificationAssessment.status || 'CURRENTLY_VERIFIED'}
+                    </div>
+                  </div>
+                  <div style={{ padding: '0.75rem 1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Gate Status</div>
+                    <div style={{
+                      fontSize: '1rem',
+                      fontWeight: 700,
+                      color: task.verificationAssessment.gateStatus === 'PASSED' ? '#34d399' :
+                             task.verificationAssessment.gateStatus === 'VALIDATION_ENVIRONMENT_ERROR' ? '#f59e0b' : '#f87171'
+                    }}>
+                      {task.verificationAssessment.gateStatus}
+                    </div>
+                  </div>
+                  <div style={{ padding: '0.75rem 1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Technically Verified</div>
+                    <div style={{
+                      fontSize: '1rem',
+                      fontWeight: 700,
+                      color: task.verificationAssessment.isTechnicallyVerified ? '#34d399' : '#f87171'
+                    }}>
+                      {task.verificationAssessment.isTechnicallyVerified ? 'YES' : 'NO'}
+                    </div>
+                  </div>
+                  <div style={{ padding: '0.75rem 1rem', backgroundColor: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-subtle)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Consistency</div>
+                    <div style={{
+                      fontSize: '1rem',
+                      fontWeight: 700,
+                      color: task.verificationAssessment.isConsistent ? '#34d399' : '#f59e0b'
+                    }}>
+                      {task.verificationAssessment.isConsistent ? 'CONSISTENT' : 'INCONSISTENT'}
+                    </div>
+                  </div>
+                </div>
+
+                {task.verificationAssessment.failureReason && (
+                  <div style={{
+                    padding: '0.75rem 1rem',
+                    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                    border: '1px solid rgba(245, 158, 11, 0.3)',
+                    borderRadius: '6px',
+                    color: '#fbbf24',
+                    fontSize: '0.85rem'
+                  }}>
+                    <strong>Assessment Rationale:</strong> {task.verificationAssessment.failureReason}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+                No persistent verification assessment recorded yet. Click Revalidate Task to perform verification against deliverables.
+              </div>
+            )}
+          </div>
+
+          {/* Card 2: Active Validation Policy */}
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+              <div className="card-title" style={{ margin: 0 }}>Validation Policy</div>
+              <button
+                className="btn btn-secondary"
+                onClick={handleOpenPolicyModal}
+                disabled={policyLoading}
+                style={{ fontSize: '0.78rem' }}
+              >
+                Change Policy
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', fontSize: '0.85rem' }}>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem', textTransform: 'uppercase' }}>Strategy</span>
+                <strong style={{ color: '#fff' }}>{task?.validationPolicy?.strategy || 'legacy_test_cmd'}</strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem', textTransform: 'uppercase' }}>Configured Command</span>
+                <code>{task?.validationPolicy?.command || task?.testCmd || 'None'}</code>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '0.75rem', textTransform: 'uppercase' }}>Provenance</span>
+                <span className="badge" style={{ backgroundColor: 'var(--bg-secondary)', color: 'var(--accent-cyan)' }}>
+                  {task?.validationPolicy?.provenance || 'UNKNOWN_PROVENANCE'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: Latest Test Suite Output */}
+          <div className="card">
+            <div className="card-title">Latest Automated Test Run</div>
+            {task?.testResults ? (
+              <div>
+                <div style={{ display: 'flex', gap: '2rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>Command:</span>{' '}
+                    <code>{task.testResults.command}</code>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>Result:</span>{' '}
+                    <span className={`badge ${task.testResults.passed ? 'badge-completed' : 'badge-failed'}`}>
+                      {task.testResults.passed
+                        ? 'PASSED (Exit 0)'
+                        : `${(task.testResults as any).status || 'FAILED'} (Exit ${task.testResults.exitCode ?? 'N/A'})`}
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ color: 'var(--text-muted)' }}>Duration:</span>{' '}
+                    {task.testResults.durationMs ? `${(task.testResults.durationMs / 1000).toFixed(1)}s` : '—'}
+                  </div>
+                </div>
+
+                <pre
+                  style={{
+                    backgroundColor: '#050811',
+                    padding: '1rem',
+                    borderRadius: '6px',
+                    border: '1px solid var(--border-color)',
+                    color: '#e2e8f0',
+                    fontSize: '0.85rem',
+                    maxHeight: '350px',
+                    overflowY: 'auto'
+                  }}
+                >
+                  {task.testResults.output || 'No test output captured.'}
+                </pre>
+              </div>
+            ) : (
+              <div style={{ color: 'var(--text-muted)', padding: '1.5rem', textAlign: 'center' }}>
+                {task?.testCmd ? 'Automated test suite has not run yet.' : 'No automated test command configured for this task.'}
+              </div>
+            )}
+          </div>
+
+          {/* Card 4: Historical Validation Runs */}
+          {validationHistory.length > 0 && (
+            <div className="card">
+              <div className="card-title">Validation Runs Audit Log ({validationHistory.length})</div>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.82rem' }}>
+                  <thead>
+                    <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                      <th style={{ padding: '0.5rem' }}>Run ID</th>
+                      <th style={{ padding: '0.5rem' }}>Time</th>
+                      <th style={{ padding: '0.5rem' }}>Strategy</th>
+                      <th style={{ padding: '0.5rem' }}>Command</th>
+                      <th style={{ padding: '0.5rem' }}>Classification</th>
+                      <th style={{ padding: '0.5rem' }}>Exit Code</th>
+                      <th style={{ padding: '0.5rem' }}>Duration</th>
+                      <th style={{ padding: '0.5rem' }}>Triggered By</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {validationHistory.map((run) => (
+                      <tr key={run.id} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                        <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{run.id}</td>
+                        <td style={{ padding: '0.5rem', color: 'var(--text-secondary)' }}>
+                          {run.executedAt ? new Date(run.executedAt).toLocaleTimeString() : '—'}
+                        </td>
+                        <td style={{ padding: '0.5rem', color: '#fff' }}>{run.strategy}</td>
+                        <td style={{ padding: '0.5rem', fontFamily: 'monospace', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {run.command || '—'}
+                        </td>
+                        <td style={{ padding: '0.5rem' }}>
+                          <span className={`badge ${
+                            run.classification === 'PASSED' ? 'badge-completed' :
+                            run.classification === 'TEST_ENVIRONMENT_ERROR' ? 'badge-warning' : 'badge-failed'
+                          }`}>
+                            {run.classification || (run.passed ? 'PASSED' : 'FAILED')}
+                          </span>
+                        </td>
+                        <td style={{ padding: '0.5rem', fontFamily: 'monospace' }}>{run.exitCode ?? '0'}</td>
+                        <td style={{ padding: '0.5rem' }}>{run.durationMs ? `${(run.durationMs / 1000).toFixed(2)}s` : '—'}</td>
+                        <td style={{ padding: '0.5rem', color: 'var(--accent-cyan)' }}>{run.triggeredBy || 'orchestrator'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -1787,6 +2174,323 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
                 }}
               >
                 {recoveryConfirming ? 'Re-Queueing Task...' : 'Confirm & Re-Queue Task'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Revalidation Confirmation Modal (Phase 10.11.3) */}
+      {showRevalidationModal && revalidationPreview && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem'
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: '10px',
+              padding: '1.5rem',
+              maxWidth: '680px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                ⚡ Confirm Safe Task Revalidation
+              </h2>
+              <button
+                onClick={() => {
+                  setShowRevalidationModal(false);
+                  setRevalidationPreview(null);
+                }}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '1.2rem' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
+              Preview of automated, strictly read-only validation check against existing deliverables.
+            </p>
+
+            {/* Assessment State */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                📊 Current Verification Assessment
+              </div>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>
+                <div><strong>Status:</strong> <span style={{ color: revalidationPreview.isConsistent ? '#34d399' : '#f59e0b' }}>{revalidationPreview.currentAssessment?.status || 'CURRENT_VERIFICATION_INCONSISTENT'}</span></div>
+                <div><strong>Gate Status:</strong> {revalidationPreview.currentAssessment?.gateStatus}</div>
+                {revalidationPreview.currentAssessment?.failureReason && (
+                  <div style={{ color: '#fbbf24', marginTop: '0.3rem' }}>
+                    <strong>Reason:</strong> {revalidationPreview.currentAssessment.failureReason}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Candidate Policy */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                🧪 Validation Policy to Execute
+              </div>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>
+                <div><strong>Strategy:</strong> <code>{revalidationPreview.candidatePolicy?.strategy}</code></div>
+                <div><strong>Command / Harness:</strong> <code>{revalidationPreview.candidatePolicy?.command || '(Built-in Document Validator)'}</code></div>
+                <div><strong>Provenance:</strong> {revalidationPreview.candidatePolicy?.provenance}</div>
+              </div>
+            </div>
+
+            {/* Deliverables Preflight */}
+            <div style={{ backgroundColor: 'var(--bg-secondary)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1rem', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                📁 Deliverables Preflight
+              </div>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1' }}>
+                <div><strong>Target Files:</strong> {(revalidationPreview.targetFiles || []).join(', ') || 'index.html'}</div>
+                <div style={{ marginTop: '0.3rem' }}>
+                  <strong>File Check:</strong> {revalidationPreview.preflightChecks?.allTargetFilesPresent ? '✅ All target deliverables exist' : '⚠️ Missing target deliverables'}
+                </div>
+              </div>
+            </div>
+
+            {/* Safety Guarantees */}
+            <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '0.85rem', borderRadius: '6px', marginBottom: '1.25rem' }}>
+              <div style={{ fontWeight: 700, color: '#34d399', fontSize: '0.88rem', marginBottom: '0.3rem' }}>
+                🛡️ Read-Only Safety Guarantees
+              </div>
+              <ul style={{ margin: '0 0 0 1.25rem', padding: 0, fontSize: '0.8rem', color: '#a7f3d0' }}>
+                <li>No Worker, Planner, or external AI CLI will be invoked.</li>
+                <li>Zero source code modifications will be performed.</li>
+                <li>Historical task records and logs remain untouched.</li>
+                <li>Single-use token: <code>{revalidationPreview.revalidationToken}</code> (expires in 10 minutes).</li>
+              </ul>
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowRevalidationModal(false);
+                  setRevalidationPreview(null);
+                }}
+                disabled={revalidating}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleConfirmRevalidation}
+                disabled={revalidating}
+                style={{
+                  backgroundColor: '#f59e0b',
+                  borderColor: '#d97706',
+                  color: '#000',
+                  fontWeight: 700
+                }}
+              >
+                {revalidating ? 'Running Revalidation...' : 'Confirm & Execute Revalidation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Validation Policy Configuration Modal (Phase 10.11.3) */}
+      {showPolicyModal && policyInfo && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.75)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '1rem'
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: '10px',
+              padding: '1.5rem',
+              maxWidth: '680px',
+              width: '100%',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                📋 Validation Policy Configuration
+              </h2>
+              <button
+                onClick={() => {
+                  setShowPolicyModal(false);
+                  setPolicyInfo(null);
+                }}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '1.2rem' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1rem' }}>
+              Select the appropriate automated test strategy for this project.
+            </p>
+
+            {/* Provenance Alert if inherited UI default */}
+            {(policyInfo.provenance === 'INHERITED_UI_DEFAULT' || policyInfo.isLegacyIncompatible) && (
+              <div style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', border: '1px solid #f59e0b', borderRadius: '6px', padding: '0.75rem 1rem', marginBottom: '1rem', color: '#fbbf24', fontSize: '0.82rem' }}>
+                <strong>Legacy Default Detected:</strong> The test command <code>{policyInfo.originalCommand || 'npm test'}</code> was inherited from a legacy UI default. For static websites without a package.json, this test will fail during preflight.
+              </div>
+            )}
+
+            {/* Recommended Strategy Banner */}
+            <div style={{ backgroundColor: 'rgba(56, 189, 248, 0.1)', border: '1px solid #0284c7', borderRadius: '6px', padding: '0.75rem 1rem', marginBottom: '1.25rem', color: '#38bdf8', fontSize: '0.82rem' }}>
+              💡 <strong>Recommended Strategy:</strong> <code>html_document_validation</code> based on project intent ({task?.contract?.intent || 'STATIC_WEBSITE'}).
+            </div>
+
+            {/* Strategy Options */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.25rem' }}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', padding: '0.75rem', backgroundColor: selectedStrategy === 'html_document_validation' ? 'rgba(56, 189, 248, 0.1)' : 'var(--bg-secondary)', borderRadius: '6px', border: selectedStrategy === 'html_document_validation' ? '1px solid #0284c7' : '1px solid var(--border-subtle)', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="validationStrategy"
+                  value="html_document_validation"
+                  checked={selectedStrategy === 'html_document_validation'}
+                  onChange={(e) => setSelectedStrategy(e.target.value)}
+                  style={{ marginTop: '0.2rem' }}
+                />
+                <div>
+                  <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>HTML Document Validation (Recommended for Static HTML)</div>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: '0.2rem' }}>
+                    Runs built-in DOM, HTML5 doctype, charset, title, viewport, meta tags, external resource, internal anchor (#id), heading structure, and script syntax validator.
+                  </div>
+                </div>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', padding: '0.75rem', backgroundColor: selectedStrategy === 'npm_test_preflight' ? 'rgba(56, 189, 248, 0.1)' : 'var(--bg-secondary)', borderRadius: '6px', border: selectedStrategy === 'npm_test_preflight' ? '1px solid #0284c7' : '1px solid var(--border-subtle)', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="validationStrategy"
+                  value="npm_test_preflight"
+                  checked={selectedStrategy === 'npm_test_preflight'}
+                  onChange={(e) => setSelectedStrategy(e.target.value)}
+                  style={{ marginTop: '0.2rem' }}
+                />
+                <div>
+                  <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>npm test (Node.js Test Suite)</div>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: '0.2rem' }}>
+                    Runs <code>npm test</code>. Requires package.json with a test script in the workspace root.
+                  </div>
+                </div>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', padding: '0.75rem', backgroundColor: selectedStrategy === 'custom_command' ? 'rgba(56, 189, 248, 0.1)' : 'var(--bg-secondary)', borderRadius: '6px', border: selectedStrategy === 'custom_command' ? '1px solid #0284c7' : '1px solid var(--border-subtle)', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="validationStrategy"
+                  value="custom_command"
+                  checked={selectedStrategy === 'custom_command'}
+                  onChange={(e) => setSelectedStrategy(e.target.value)}
+                  style={{ marginTop: '0.2rem' }}
+                />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>Custom Test Command</div>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: '0.2rem' }}>
+                    Specify an explicit shell test command to run inside the project workspace directory.
+                  </div>
+                  {selectedStrategy === 'custom_command' && (
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={customCommand}
+                      onChange={(e) => setCustomCommand(e.target.value)}
+                      placeholder="e.g. pytest, cargo test, vitest run"
+                      style={{ marginTop: '0.5rem', width: '100%', fontSize: '0.85rem' }}
+                    />
+                  )}
+                </div>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', padding: '0.75rem', backgroundColor: selectedStrategy === 'none' ? 'rgba(56, 189, 248, 0.1)' : 'var(--bg-secondary)', borderRadius: '6px', border: selectedStrategy === 'none' ? '1px solid #0284c7' : '1px solid var(--border-subtle)', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="validationStrategy"
+                  value="none"
+                  checked={selectedStrategy === 'none'}
+                  onChange={(e) => setSelectedStrategy(e.target.value)}
+                  style={{ marginTop: '0.2rem' }}
+                />
+                <div>
+                  <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.88rem' }}>No Automated Tests (Manual / Analyst Only)</div>
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginTop: '0.2rem' }}>
+                    Validation will not require automated tests. Task will complete on Analyst and QA alignment.
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            {/* Auto Revalidate Checkbox */}
+            <div style={{ marginBottom: '1.25rem' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: '#cbd5e1', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={autoRevalidate}
+                  onChange={(e) => setAutoRevalidate(e.target.checked)}
+                />
+                Automatically revalidate existing deliverables immediately after saving policy
+              </label>
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowPolicyModal(false);
+                  setPolicyInfo(null);
+                }}
+                disabled={policyConfirming}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleConfirmPolicy}
+                disabled={policyConfirming}
+                style={{
+                  backgroundColor: '#2563eb',
+                  borderColor: '#1d4ed8',
+                  color: '#fff',
+                  fontWeight: 700
+                }}
+              >
+                {policyConfirming ? 'Updating Policy...' : 'Save & Adopt Policy'}
               </button>
             </div>
           </div>

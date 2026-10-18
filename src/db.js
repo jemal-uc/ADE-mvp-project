@@ -266,6 +266,56 @@ function getDb(dbPath = null) {
       FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS validation_runs (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      attempt_id TEXT,
+      run_id TEXT NOT NULL,
+      strategy TEXT NOT NULL,
+      command TEXT NOT NULL,
+      exit_code INTEGER NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      result_classification TEXT NOT NULL,
+      is_mandatory INTEGER NOT NULL DEFAULT 1,
+      execution_environment TEXT,
+      evidence_refs_json TEXT,
+      failure_reason TEXT,
+      artifact_snapshot_hash TEXT,
+      output TEXT,
+      relevant_criteria_json TEXT,
+      runner_identity TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS validation_policies (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      original_command TEXT,
+      effective_strategy TEXT NOT NULL,
+      provenance TEXT NOT NULL,
+      user_authorized INTEGER NOT NULL DEFAULT 1,
+      change_rationale TEXT,
+      contract_hash TEXT,
+      artifact_snapshot_hash TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS revalidation_confirmation_tokens (
+      token TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      policy_id TEXT,
+      artifact_snapshot_hash TEXT,
+      budget_ms INTEGER,
+      payload_json TEXT,
+      expires_at TEXT NOT NULL,
+      used INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at);
     CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
@@ -283,6 +333,9 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_task_checkpoints_task ON task_checkpoints(task_id);
     CREATE INDEX IF NOT EXISTS idx_execution_attempts_task ON execution_attempts(task_id, attempt_number);
     CREATE INDEX IF NOT EXISTS idx_resume_tokens_task ON resume_confirmation_tokens(task_id);
+    CREATE INDEX IF NOT EXISTS idx_validation_runs_task ON validation_runs(task_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_validation_policies_task ON validation_policies(task_id, version);
+    CREATE INDEX IF NOT EXISTS idx_revalidation_tokens_task ON revalidation_confirmation_tokens(task_id);
   `);
 
     // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4 / 10.9.1 / 10.10)
@@ -427,6 +480,12 @@ function getDb(dbPath = null) {
     if (!taskCols.includes('resume_eligibility')) {
       db.exec("ALTER TABLE tasks ADD COLUMN resume_eligibility TEXT");
     }
+    if (!taskCols.includes('verification_assessment_json')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN verification_assessment_json TEXT");
+    }
+    if (!taskCols.includes('validation_policy_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN validation_policy_id TEXT");
+    }
 
     const chkCols = db.prepare('PRAGMA table_info(task_checkpoints)').all().map(c => c.name);
     if (!chkCols.includes('attempt_id')) {
@@ -503,7 +562,68 @@ function getDb(dbPath = null) {
 
       CREATE INDEX IF NOT EXISTS idx_execution_attempts_task ON execution_attempts(task_id, attempt_number);
       CREATE INDEX IF NOT EXISTS idx_resume_tokens_task ON resume_confirmation_tokens(task_id);
+
+      CREATE TABLE IF NOT EXISTS validation_runs (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        attempt_id TEXT,
+        run_id TEXT NOT NULL,
+        strategy TEXT NOT NULL,
+        command TEXT NOT NULL,
+        exit_code INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        result_classification TEXT NOT NULL,
+        is_mandatory INTEGER NOT NULL DEFAULT 1,
+        execution_environment TEXT,
+        evidence_refs_json TEXT,
+        failure_reason TEXT,
+        artifact_snapshot_hash TEXT,
+        output TEXT,
+        relevant_criteria_json TEXT,
+        runner_identity TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS validation_policies (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        original_command TEXT,
+        effective_strategy TEXT NOT NULL,
+        provenance TEXT NOT NULL,
+        user_authorized INTEGER NOT NULL DEFAULT 1,
+        change_rationale TEXT,
+        contract_hash TEXT,
+        artifact_snapshot_hash TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS revalidation_confirmation_tokens (
+        token TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        policy_id TEXT,
+        artifact_snapshot_hash TEXT,
+        budget_ms INTEGER,
+        payload_json TEXT,
+        expires_at TEXT NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_validation_runs_task ON validation_runs(task_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_validation_policies_task ON validation_policies(task_id, version);
+      CREATE INDEX IF NOT EXISTS idx_revalidation_tokens_task ON revalidation_confirmation_tokens(task_id);
     `);
+
+    try {
+      const rtokCols = db.prepare('PRAGMA table_info(revalidation_confirmation_tokens)').all().map(c => c.name);
+      if (!rtokCols.includes('payload_json')) {
+        db.exec("ALTER TABLE revalidation_confirmation_tokens ADD COLUMN payload_json TEXT");
+      }
+    } catch {}
 
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
     if (!eventCols.includes('schema_version')) {
@@ -754,7 +874,9 @@ function upsertTask(task, db = null) {
         continuation_id = COALESCE(?, continuation_id),
         current_attempt_id = COALESCE(?, current_attempt_id),
         latest_checkpoint_id = COALESCE(?, latest_checkpoint_id),
-        resume_eligibility = COALESCE(?, resume_eligibility)
+        resume_eligibility = COALESCE(?, resume_eligibility),
+        verification_assessment_json = COALESCE(?, verification_assessment_json),
+        validation_policy_id = COALESCE(?, validation_policy_id)
       WHERE id = ?
     `);
     update.run(
@@ -786,6 +908,8 @@ function upsertTask(task, db = null) {
       task.currentAttemptId !== undefined ? task.currentAttemptId : null,
       task.latestCheckpointId !== undefined ? task.latestCheckpointId : null,
       task.resumeEligibility !== undefined ? task.resumeEligibility : null,
+      task.verificationAssessment ? JSON.stringify(task.verificationAssessment) : null,
+      task.validationPolicyId !== undefined ? task.validationPolicyId : null,
       task.id
     );
   }
@@ -838,7 +962,9 @@ function getTask(id, db = null) {
     continuationId: row.continuation_id || null,
     currentAttemptId: row.current_attempt_id || null,
     latestCheckpointId: row.latest_checkpoint_id || null,
-    resumeEligibility: row.resume_eligibility || null
+    resumeEligibility: row.resume_eligibility || null,
+    verificationAssessment: row.verification_assessment_json ? JSON.parse(row.verification_assessment_json) : null,
+    validationPolicyId: row.validation_policy_id || null
   };
 }
 
@@ -2549,6 +2675,274 @@ function verifyAndConsumeResumeConfirmationToken(token, taskId, db = null) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Phase 10.11.3: Validation Runs, Policies & Revalidation Tokens
+// ---------------------------------------------------------------------------
+
+function insertValidationRun(run, db = null) {
+  const activeDb = db || getDb();
+  const id = run.id || run.runId || `VRUN-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const runId = run.runId || id;
+  const classification = run.resultClassification || run.classification || (run.passed ? 'PASSED' : 'FAILED') || 'UNKNOWN';
+  const exitCode = typeof run.exitCode === 'number' ? run.exitCode : (classification === 'PASSED' ? 0 : 1);
+  const strategy = run.strategy || 'unknown';
+  const command = run.command || 'none';
+
+  activeDb.prepare(`
+    INSERT INTO validation_runs (
+      id, task_id, attempt_id, run_id, strategy, command, exit_code,
+      duration_ms, result_classification, is_mandatory, execution_environment,
+      evidence_refs_json, failure_reason, artifact_snapshot_hash, output,
+      relevant_criteria_json, runner_identity, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    run.taskId,
+    run.attemptId || null,
+    runId,
+    strategy,
+    command,
+    exitCode,
+    run.durationMs || 0,
+    classification,
+    run.isMandatory ? 1 : 0,
+    typeof run.executionEnvironment === 'object' ? JSON.stringify(run.executionEnvironment) : (run.executionEnvironment || null),
+    Array.isArray(run.evidenceReferences) ? JSON.stringify(run.evidenceReferences) : null,
+    run.failureReason || null,
+    run.artifactSnapshotHash || null,
+    run.output || '',
+    Array.isArray(run.relevantCriteria) ? JSON.stringify(run.relevantCriteria) : null,
+    run.runnerIdentity || 'automated_validator',
+    run.createdAt || new Date().toISOString()
+  );
+  return { ...run, id, runId, resultClassification: classification, strategy, command, exitCode };
+}
+
+function getValidationRuns(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM validation_runs WHERE task_id = ? ORDER BY created_at ASC').all(taskId);
+  return rows.map(r => ({
+    id: r.id,
+    taskId: r.task_id,
+    attemptId: r.attempt_id,
+    runId: r.run_id,
+    strategy: r.strategy,
+    command: r.command,
+    exitCode: r.exit_code,
+    durationMs: r.duration_ms,
+    resultClassification: r.result_classification,
+    result_classification: r.result_classification,
+    classification: r.result_classification,
+    isMandatory: Boolean(r.is_mandatory),
+    passed: r.result_classification === 'PASSED',
+    executionEnvironment: r.execution_environment ? JSON.parse(r.execution_environment) : null,
+    evidenceReferences: r.evidence_refs_json ? JSON.parse(r.evidence_refs_json) : [],
+    failureReason: r.failure_reason,
+    artifactSnapshotHash: r.artifact_snapshot_hash,
+    output: r.output,
+    relevantCriteria: r.relevant_criteria_json ? JSON.parse(r.relevant_criteria_json) : [],
+    runnerIdentity: r.runner_identity,
+    createdAt: r.created_at
+  }));
+}
+
+function getLatestValidationRun(taskId, db = null) {
+  const runs = getValidationRuns(taskId, db);
+  return runs.length > 0 ? runs[runs.length - 1] : null;
+}
+
+function insertValidationPolicy(policy, db = null) {
+  const activeDb = db || getDb();
+  const id = policy.id || `VPOL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const strategy = policy.effectiveStrategy || policy.strategy || 'none';
+  activeDb.prepare(`
+    INSERT INTO validation_policies (
+      id, task_id, version, original_command, effective_strategy,
+      provenance, user_authorized, change_rationale, contract_hash,
+      artifact_snapshot_hash, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    policy.taskId,
+    policy.version || 1,
+    policy.originalCommand || null,
+    strategy,
+    policy.provenance || 'UNKNOWN_PROVENANCE',
+    policy.userAuthorized ? 1 : 0,
+    policy.changeRationale || null,
+    policy.contractHash || null,
+    policy.artifactSnapshotHash || null,
+    policy.createdAt || new Date().toISOString()
+  );
+  return { ...policy, id, effectiveStrategy: strategy, effective_strategy: strategy };
+}
+
+function getValidationPolicies(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM validation_policies WHERE task_id = ? ORDER BY version ASC').all(taskId);
+  return rows.map(r => ({
+    id: r.id,
+    taskId: r.task_id,
+    version: r.version,
+    originalCommand: r.original_command,
+    effectiveStrategy: r.effective_strategy,
+    effective_strategy: r.effective_strategy,
+    provenance: r.provenance,
+    userAuthorized: Boolean(r.user_authorized),
+    changeRationale: r.change_rationale,
+    contractHash: r.contract_hash,
+    artifactSnapshotHash: r.artifact_snapshot_hash,
+    createdAt: r.created_at
+  }));
+}
+
+function getLatestValidationPolicy(taskId, db = null) {
+  const policies = getValidationPolicies(taskId, db);
+  return policies.length > 0 ? policies[policies.length - 1] : null;
+}
+
+function createRevalidationConfirmationToken(arg1, arg2 = null, arg3 = null, db = null) {
+  let taskId, payload = {}, ttlMs = 15 * 60 * 1000, policyId = null, artifactSnapshotHash = null, budgetMs = 60000;
+  let isStringArg = false;
+
+  if (typeof arg1 === 'string') {
+    isStringArg = true;
+    taskId = arg1;
+    payload = (arg2 && typeof arg2 === 'object') ? arg2 : {};
+    if (typeof arg3 === 'number') {
+      ttlMs = arg3 > 10000 ? arg3 : arg3 * 1000;
+    }
+    policyId = payload.policyId || null;
+    artifactSnapshotHash = payload.artifactSnapshotHash || null;
+    budgetMs = payload.budgetMs || 60000;
+  } else if (arg1 && typeof arg1 === 'object') {
+    taskId = arg1.taskId;
+    payload = arg1.payload || arg1;
+    policyId = arg1.policyId || null;
+    artifactSnapshotHash = arg1.artifactSnapshotHash || null;
+    budgetMs = arg1.budgetMs || 60000;
+    if (arg1.ttlMs) ttlMs = arg1.ttlMs;
+  }
+
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const token = (typeof arg1 === 'object' && arg1.token) || `RVAL-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
+
+  // Ensure task row exists to satisfy SQLite foreign keys if present
+  try {
+    const existing = activeDb.prepare('SELECT id FROM tasks WHERE id = ?').get(taskId);
+    if (!existing) {
+      activeDb.prepare(`
+        INSERT OR IGNORE INTO tasks (id, prompt, workspace, status, created_at, updated_at)
+        VALUES (?, 'Token placeholder', ?, 'PENDING', ?, ?)
+      `).run(taskId, process.cwd(), now, now);
+    }
+  } catch {}
+
+  activeDb.prepare(`
+    INSERT INTO revalidation_confirmation_tokens (
+      token, task_id, policy_id, artifact_snapshot_hash, budget_ms,
+      payload_json, expires_at, used, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+  `).run(
+    token,
+    taskId,
+    policyId,
+    artifactSnapshotHash,
+    budgetMs,
+    JSON.stringify(payload),
+    expiresAt,
+    now
+  );
+
+  const resObj = {
+    token,
+    taskId,
+    policyId,
+    payload,
+    artifactSnapshotHash,
+    budgetMs,
+    expiresAt,
+    used: false,
+    createdAt: now
+  };
+
+  if (isStringArg) {
+    return token;
+  }
+  return resObj;
+}
+
+function verifyAndConsumeRevalidationToken(arg1, arg2, db = null) {
+  let token, taskId;
+  if (typeof arg1 === 'string' && (arg1.startsWith('RVAL-') || arg1.startsWith('RTOK-'))) {
+    token = arg1;
+    taskId = arg2;
+  } else if (typeof arg2 === 'string' && (arg2.startsWith('RVAL-') || arg2.startsWith('RTOK-'))) {
+    taskId = arg1;
+    token = arg2;
+  } else {
+    taskId = arg1;
+    token = arg2;
+  }
+
+  const activeDb = (db && typeof db.prepare === 'function') ? db : getDb();
+  activeDb.exec('BEGIN IMMEDIATE');
+  try {
+    const row = activeDb.prepare('SELECT * FROM revalidation_confirmation_tokens WHERE token = ? AND task_id = ?').get(token, taskId);
+    if (!row) {
+      activeDb.exec('ROLLBACK');
+      return {
+        valid: false,
+        reason: 'TOKEN_NOT_FOUND',
+        message: 'Invalid revalidation token: Token does not exist or is not associated with this task.'
+      };
+    }
+
+    if (row.used === 1) {
+      activeDb.exec('ROLLBACK');
+      return {
+        valid: false,
+        reason: 'TOKEN_ALREADY_USED',
+        message: 'Revalidation token has already been used. Duplicate revalidation is prohibited.'
+      };
+    }
+
+    if (new Date(row.expires_at).getTime() < Date.now()) {
+      activeDb.exec('ROLLBACK');
+      return {
+        valid: false,
+        reason: 'TOKEN_EXPIRED',
+        message: 'Revalidation token has expired. Please preview revalidation again.'
+      };
+    }
+
+    activeDb.prepare('UPDATE revalidation_confirmation_tokens SET used = 1 WHERE token = ?').run(token);
+    activeDb.exec('COMMIT');
+
+    let payload = {};
+    try {
+      if (row.payload_json) payload = JSON.parse(row.payload_json);
+    } catch {}
+
+    return {
+      valid: true,
+      token: row.token,
+      taskId: row.task_id,
+      policyId: row.policy_id,
+      artifactSnapshotHash: row.artifact_snapshot_hash,
+      budgetMs: row.budget_ms,
+      payload,
+      expiresAt: row.expires_at,
+      used: true
+    };
+  } catch (err) {
+    try { activeDb.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
+}
+
 module.exports = {
   getDb,
   recoverInterruptedTasks,
@@ -2618,5 +3012,15 @@ module.exports = {
   listExecutionAttempts,
   getLatestExecutionAttempt,
   createResumeConfirmationToken,
-  verifyAndConsumeResumeConfirmationToken
+  verifyAndConsumeResumeConfirmationToken,
+  // Phase 10.11.3: Validation Runs, Policies & Revalidation Tokens
+  insertValidationRun,
+  getValidationRuns,
+  getLatestValidationRun,
+  insertValidationPolicy,
+  getValidationPolicies,
+  getLatestValidationPolicy,
+  createRevalidationConfirmationToken,
+  verifyAndConsumeRevalidationToken
 };
+

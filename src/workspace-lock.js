@@ -83,6 +83,14 @@ class WorkspaceLockManager {
     return lock;
   }
 
+  acquireLock(projectRoot, taskId, details = {}) {
+    return this.acquireMutationLock(projectRoot, taskId, typeof details === 'string' ? { reason: details } : details);
+  }
+
+  releaseLock(projectRoot, taskId) {
+    return this.releaseMutationLock(projectRoot, taskId);
+  }
+
   /**
    * Atomically transfers exclusive lock ownership from an active holder to an authorized new task ID.
    * Prevents unauthorized lock stealing by strictly verifying the current holder identity.

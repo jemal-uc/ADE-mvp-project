@@ -12,7 +12,10 @@ const {
   listExecutionAttempts,
   getLatestExecutionAttempt,
   listTaskCheckpoints,
-  getLatestTaskCheckpoint
+  getLatestTaskCheckpoint,
+  getValidationRuns,
+  getValidationPolicies,
+  insertValidationPolicy
 } = require('../../db');
 const { isTerminalState } = require('../../state-machine');
 const { getInterAgentEvents, eventBus } = require('../../events');
@@ -20,6 +23,9 @@ const { getArtifact, listTaskArtifacts } = require('../../artifacts');
 const { defaultResumeEligibilityEvaluator } = require('../../resume-evaluator');
 const { defaultResumeCoordinator } = require('../../resume-coordinator');
 const { previewPreflightRecovery, confirmPreflightRecovery } = require('../../recovery-coordinator');
+const { defaultCompletionGateEvaluator } = require('../../completion-gate');
+const { resolveEffectiveValidationPolicy, EFFECTIVE_STRATEGIES } = require('../../validation/policy');
+const { defaultRevalidationCoordinator } = require('../../validation/revalidation-coordinator');
 
 async function taskRoutes(fastify, options) {
   /**
@@ -156,6 +162,26 @@ async function taskRoutes(fastify, options) {
         task.recommendedStrategy = liveEval.recommendedStrategy;
       } catch {}
     }
+
+    // Phase 10.11.3: Attach verification assessment, validation policy, and validation runs
+    try {
+      const runs = getValidationRuns(id);
+      const policy = resolveEffectiveValidationPolicy(task, task.contract);
+      const gateEval = defaultCompletionGateEvaluator.evaluate({
+        task,
+        contract: task.contract,
+        testResults: task.testResults,
+        validationRuns: runs,
+        analystVerification: task.analystVerification,
+        qaReview: task.review,
+        evidenceManifest: task.evidenceManifest,
+        scope: task.scope
+      });
+
+      task.verificationAssessment = gateEval.verificationAssessment;
+      task.validationPolicy = policy;
+      task.latestValidationRun = runs.length > 0 ? runs[runs.length - 1] : null;
+    } catch {}
 
     return { task };
   });
@@ -745,6 +771,215 @@ async function taskRoutes(fastify, options) {
         message: err.message
       });
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Phase 10.11.3: Validation History, Policy & Safe Revalidation Endpoints
+  // ---------------------------------------------------------------------------
+
+  /**
+   * GET /api/tasks/:id/validation-history
+   * Returns chronological list of all validation runs executed for the task.
+   */
+  fastify.get('/api/tasks/:id/validation-history', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const runs = getValidationRuns(id);
+    return {
+      taskId: id,
+      validationRuns: runs,
+      count: runs.length,
+      latestRun: runs.length > 0 ? runs[runs.length - 1] : null,
+      historicalTestResults: task.testResults || null
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/validation-policy
+   * Returns the current effective validation policy, provenance, and available options.
+   */
+  fastify.get('/api/tasks/:id/validation-policy', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const policy = resolveEffectiveValidationPolicy(task, task.contract);
+    const history = getValidationPolicies(id);
+
+    return {
+      taskId: id,
+      policy,
+      history
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/validation-policy/preview
+   * Previews changing the validation policy for a task.
+   */
+  fastify.post('/api/tasks/:id/validation-policy/preview', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const { targetStrategy, targetCommand, rationale } = req.body || {};
+    const currentPolicy = resolveEffectiveValidationPolicy(task, task.contract);
+
+    return {
+      taskId: id,
+      currentPolicy,
+      proposedPolicy: {
+        effectiveStrategy: targetStrategy || currentPolicy.effectiveStrategy,
+        command: targetCommand !== undefined ? targetCommand : (currentPolicy.originalCommand || ''),
+        rationale: rationale || 'User authorized validation policy change',
+        version: (currentPolicy.version || 1) + 1
+      }
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/validation-policy/confirm
+   * Confirms and persists an updated validation policy version.
+   */
+  fastify.post('/api/tasks/:id/validation-policy/confirm', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const { targetStrategy, targetCommand, rationale } = req.body || {};
+    if (!targetStrategy) {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Field "targetStrategy" is required.'
+      });
+    }
+
+    const currentPolicy = resolveEffectiveValidationPolicy(task, task.contract);
+    const newPolicy = insertValidationPolicy({
+      taskId: id,
+      version: (currentPolicy.version || 1) + 1,
+      originalCommand: targetCommand !== undefined ? targetCommand : (task.testCmd || 'npm test'),
+      effectiveStrategy: targetStrategy,
+      provenance: currentPolicy.provenance,
+      userAuthorized: true,
+      changeRationale: rationale || 'User authorized validation policy update via Web UI.',
+      contractHash: task.contract?.contractHash || null
+    });
+
+    return {
+      success: true,
+      taskId: id,
+      policy: newPolicy
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/revalidate/preview
+   * Previews safe read-only revalidation of target deliverables.
+   */
+  fastify.post('/api/tasks/:id/revalidate/preview', async (req, reply) => {
+    const { id } = req.params;
+    try {
+      const preview = await defaultRevalidationCoordinator.previewRevalidation(id, req.body || {});
+      return preview;
+    } catch (err) {
+      return reply.code(err.statusCode || 400).send({
+        statusCode: err.statusCode || 400,
+        error: err.code || 'RevalidationPreviewError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
+   * POST /api/tasks/:id/revalidate/confirm
+   * Atomically verifies single-use token, acquires lock, executes validation only, and updates assessment.
+   */
+  fastify.post('/api/tasks/:id/revalidate/confirm', async (req, reply) => {
+    const { id } = req.params;
+    const { token, adoptStrategy, changeRationale } = req.body || {};
+
+    if (!token || typeof token !== 'string') {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Field "token" is required for revalidation confirmation.'
+      });
+    }
+
+    try {
+      const result = await defaultRevalidationCoordinator.confirmRevalidation(id, token, {
+        adoptStrategy,
+        changeRationale
+      });
+      return result;
+    } catch (err) {
+      return reply.code(err.statusCode || 400).send({
+        statusCode: err.statusCode || 400,
+        error: err.code || 'RevalidationConfirmationError',
+        message: err.message
+      });
+    }
+  });
+
+  /**
+   * GET /api/tasks/:id/verification-assessment
+   * Computes and returns the live verification assessment and gate status.
+   */
+  fastify.get('/api/tasks/:id/verification-assessment', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const runs = getValidationRuns(id);
+    const assessment = defaultCompletionGateEvaluator.evaluate({
+      task,
+      contract: task.contract,
+      testResults: task.testResults,
+      validationRuns: runs,
+      analystVerification: task.analystVerification,
+      qaReview: task.review,
+      evidenceManifest: task.evidenceManifest,
+      scope: task.scope
+    });
+
+    return {
+      taskId: id,
+      ...assessment
+    };
   });
 }
 
