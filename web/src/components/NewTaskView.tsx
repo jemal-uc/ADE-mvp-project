@@ -29,7 +29,7 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
   const [pathMode, setPathMode] = useState<'existing' | 'subfolder' | 'custom'>('existing');
 
   const [prompt, setPrompt] = useState<string>('');
-  const [testCmd, setTestCmd] = useState<string>('npm test');
+  const [testCmd, setTestCmd] = useState<string>('');
   const [workerTimeoutSec, setWorkerTimeoutSec] = useState<number>(180);
   const [maxRevisions, setMaxRevisions] = useState<number>(2);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -488,10 +488,13 @@ export const NewTaskView: React.FC<NewTaskViewProps> = ({
           <label>Automated Verification Test Command (Optional)</label>
           <input
             type="text"
-            placeholder="e.g. npm test, pytest tests/, cargo test (leave empty to use Profile Adapter)"
+            placeholder="Leave empty to auto-detect (e.g. HTML document & asset validation, pytest, npm test)"
             value={testCmd}
             onChange={(e) => setTestCmd(e.target.value)}
           />
+          <p style={{ margin: '0.4rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+            💡 <em>Auto-detection:</em> Static HTML projects run local HTML document, asset, and syntax verification automatically. No <code>npm test</code> or <code>package.json</code> required.
+          </p>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>

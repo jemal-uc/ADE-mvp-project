@@ -42,6 +42,9 @@ function getDb(dbPath = null) {
       log_path TEXT
     );
 
+    CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at);
+    CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+
     CREATE TABLE IF NOT EXISTS task_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id TEXT NOT NULL,
@@ -840,6 +843,31 @@ function getTask(id, db = null) {
 }
 
 /**
+ * Counts total tasks matching optional filters.
+ */
+function countTasks(filters = {}, db = null) {
+  const activeDb = db || getDb();
+  let query = 'SELECT COUNT(*) as total FROM tasks WHERE 1=1';
+  const params = [];
+
+  if (filters.status && filters.status !== 'ALL') {
+    query += ' AND status = ?';
+    params.push(filters.status);
+  }
+  if (filters.workspace) {
+    query += ' AND workspace LIKE ?';
+    params.push(`%${filters.workspace}%`);
+  }
+  if (filters.search) {
+    query += ' AND (id LIKE ? OR prompt LIKE ?)';
+    params.push(`%${filters.search}%`, `%${filters.search}%`);
+  }
+
+  const row = activeDb.prepare(query).get(...params);
+  return row ? Number(row.total) : 0;
+}
+
+/**
  * Lists tasks with optional filters.
  */
 function listTasks(filters = {}, db = null) {
@@ -847,7 +875,7 @@ function listTasks(filters = {}, db = null) {
   let query = 'SELECT * FROM tasks WHERE 1=1';
   const params = [];
 
-  if (filters.status) {
+  if (filters.status && filters.status !== 'ALL') {
     query += ' AND status = ?';
     params.push(filters.status);
   }
@@ -865,6 +893,10 @@ function listTasks(filters = {}, db = null) {
   if (filters.limit) {
     query += ' LIMIT ?';
     params.push(parseInt(filters.limit, 10));
+    if (filters.offset) {
+      query += ' OFFSET ?';
+      params.push(parseInt(filters.offset, 10));
+    }
   }
 
   const rows = activeDb.prepare(query).all(...params);
@@ -889,7 +921,10 @@ function listTasks(filters = {}, db = null) {
     scope: row.scope_json ? JSON.parse(row.scope_json) : null,
     revisionCount: row.revision_count ?? 0,
     maxRevisions: row.max_revisions ?? 2,
-    analystVerification: row.analyst_verification_json ? JSON.parse(row.analyst_verification_json) : null
+    analystVerification: row.analyst_verification_json ? JSON.parse(row.analyst_verification_json) : null,
+    currentAttemptId: row.current_attempt_id || null,
+    latestCheckpointId: row.latest_checkpoint_id || null,
+    resumeEligibility: row.resume_eligibility || null
   }));
 }
 
@@ -2520,6 +2555,7 @@ module.exports = {
   upsertTask,
   getTask,
   listTasks,
+  countTasks,
   addTaskEvent,
   getTaskEvents,
   getAgentRoles,

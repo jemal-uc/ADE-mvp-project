@@ -580,6 +580,76 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
         </div>
       )}
 
+      {/* Worker Timeout & Resumable Execution Banner */}
+      {task?.status === 'TIMED_OUT' && (
+        <div
+          style={{
+            backgroundColor: 'rgba(234, 88, 12, 0.1)',
+            border: '1px solid #ea580c',
+            borderRadius: '8px',
+            padding: '1.25rem',
+            marginBottom: '1.5rem',
+            boxShadow: '0 4px 12px rgba(234, 88, 12, 0.15)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: '280px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '1.25rem' }}>⏱</span>
+                <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#fb923c', fontWeight: 700 }}>
+                  Worker Execution Timed Out
+                </h3>
+                <span className="badge" style={{ backgroundColor: '#431407', color: '#fb923c', border: '1px solid #c2410c', fontSize: '0.75rem' }}>
+                  {task.error?.terminationTrigger || 'TIMED_OUT'}
+                </span>
+                <span className="badge" style={{
+                  backgroundColor: task.resumeEligibility === 'RESUME_AVAILABLE' ? 'rgba(52, 211, 153, 0.2)' : 'rgba(239, 68, 68, 0.2)',
+                  color: task.resumeEligibility === 'RESUME_AVAILABLE' ? '#34d399' : '#f87171',
+                  border: `1px solid ${task.resumeEligibility === 'RESUME_AVAILABLE' ? '#059669' : '#dc2626'}`,
+                  fontSize: '0.75rem'
+                }}>
+                  {task.resumeEligibility === 'RESUME_AVAILABLE' ? 'RESUME AVAILABLE' : 'RESUME BLOCKED'}
+                </span>
+                <span className="badge" style={{ backgroundColor: '#1e293b', color: '#38bdf8', border: '1px solid #0284c7', fontSize: '0.75rem' }}>
+                  {task.recommendedStrategy === 'RETRY_FROM_VALIDATED_PLAN' ? 'RETRY FROM VALIDATED PLAN' : (task.recommendedStrategy || 'RESUME FROM CHECKPOINT')}
+                </span>
+              </div>
+              <p style={{ margin: '0 0 0.6rem 0', color: 'var(--text-secondary)', fontSize: '0.88rem' }}>
+                {task.error?.message || 'Worker exceeded the allotted execution threshold.'}
+              </p>
+              <div style={{ fontSize: '0.82rem', color: '#cbd5e1', backgroundColor: 'rgba(0, 0, 0, 0.35)', padding: '0.6rem 0.8rem', borderRadius: '4px', fontFamily: 'monospace', marginBottom: '0.75rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.4rem' }}>
+                <div><strong>Elapsed Time:</strong> {task.durationMs ? `${(task.durationMs / 1000).toFixed(1)}s` : '—'}</div>
+                <div><strong>Configured Deadline:</strong> {task.error?.configuredHardDeadlineMs ? `${Math.round(task.error.configuredHardDeadlineMs / 1000)}s` : '180s'}</div>
+                <div><strong>Checkpoint:</strong> {task.latestCheckpointId || 'CHK-PRESERVED'}</div>
+                <div><strong>Preserved Files:</strong> {task.error?.hasPreservedFiles ? 'Deliverables preserved' : '0 files (Clean contract intact)'}</div>
+              </div>
+              {task.resumeEligibilityReasons && task.resumeEligibilityReasons.length > 0 && (
+                <div style={{ fontSize: '0.82rem', color: task.resumeEligibility === 'RESUME_AVAILABLE' ? '#34d399' : '#f87171', marginBottom: '0.5rem' }}>
+                  💡 <em>Eligibility Diagnostics:</em> {task.resumeEligibilityReasons.join('; ')}
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+              <button
+                className="btn btn-primary"
+                onClick={handleOpenResume}
+                disabled={resumeLoading || task.resumeEligibility !== 'RESUME_AVAILABLE'}
+                style={{
+                  backgroundColor: task.resumeEligibility === 'RESUME_AVAILABLE' ? '#ea580c' : '#475569',
+                  borderColor: task.resumeEligibility === 'RESUME_AVAILABLE' ? '#c2410c' : '#334155',
+                  color: '#fff',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  cursor: task.resumeEligibility === 'RESUME_AVAILABLE' ? 'pointer' : 'not-allowed'
+                }}
+              >
+                {resumeLoading ? 'Evaluating...' : (task.recommendedStrategy === 'RETRY_FROM_VALIDATED_PLAN' ? '⚡ Retry from Validated Plan' : '⚡ Resume Task')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Stepper Progress Bar */}
       <div className="stepper-container">
         {STEPS.map((step, idx) => {
@@ -1497,8 +1567,11 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                ⚡ Resume Task Execution
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#fff', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                ⚡ {resumePreview.recommendedStrategy === 'RETRY_FROM_VALIDATED_PLAN' ? 'Retry from Validated Plan' : 'Resume Task Execution'}
+                <span className="badge" style={{ fontSize: '0.75rem', backgroundColor: '#1e293b', color: '#38bdf8', border: '1px solid #0284c7' }}>
+                  {resumePreview.recommendedStrategy === 'RETRY_FROM_VALIDATED_PLAN' ? 'RETRY FROM VALIDATED PLAN' : (resumePreview.recommendedStrategy || 'RESUME FROM CHECKPOINT')}
+                </span>
               </h2>
               <button
                 onClick={handleCancelResume}

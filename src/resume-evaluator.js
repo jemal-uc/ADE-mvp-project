@@ -118,7 +118,7 @@ class ResumeEligibilityEvaluator {
     }
 
     // 5. Original Immutable Contract Check & Checkpoint Retrieval
-    const latestCheckpoint = getLatestTaskCheckpoint(task.id);
+    const latestCheckpoint = options.checkpoint || getLatestTaskCheckpoint(task.id);
     const contract = task.contract || latestCheckpoint?.contract;
     const contractHash = contract?.contractHash || latestCheckpoint?.contractHash;
 
@@ -144,7 +144,26 @@ class ResumeEligibilityEvaluator {
 
     if (projectDirExists) {
       const currentSnapshot = captureWorkspaceSnapshot(projectRoot);
-      preservedDeliverables = Object.keys(currentSnapshot.files || {});
+
+      if (latestCheckpoint?.preservedDeliverables && Array.isArray(latestCheckpoint.preservedDeliverables)) {
+        preservedDeliverables = latestCheckpoint.preservedDeliverables.filter(f => {
+          try {
+            return fs.existsSync(path.resolve(projectRoot, f));
+          } catch {
+            return false;
+          }
+        });
+      } else if (contract?.targetFiles && Array.isArray(contract.targetFiles)) {
+        preservedDeliverables = contract.targetFiles.filter(f => {
+          try {
+            return fs.existsSync(path.resolve(projectRoot, f));
+          } catch {
+            return false;
+          }
+        });
+      } else {
+        preservedDeliverables = Object.keys(currentSnapshot.files || {});
+      }
 
       if (latestCheckpoint?.workspaceSnapshot) {
         drift = compareSnapshots(latestCheckpoint.workspaceSnapshot, currentSnapshot);
@@ -190,9 +209,11 @@ class ResumeEligibilityEvaluator {
       eligibility = RESUME_ELIGIBILITY_STATUS.BLOCKED;
     }
 
-    // 12. Evaluate Strategy (Native Session vs Checkpoint)
+    // 12. Evaluate Strategy (Native Session vs Checkpoint vs Retry from Validated Plan)
     if (latestCheckpoint?.executionId && latestCheckpoint?.resumeStrategy === 'NATIVE_SESSION') {
       recommendedStrategy = 'NATIVE_SESSION';
+    } else if (preservedDeliverables.length === 0) {
+      recommendedStrategy = 'RETRY_FROM_VALIDATED_PLAN';
     } else {
       recommendedStrategy = 'CHECKPOINT';
     }
@@ -204,7 +225,22 @@ class ResumeEligibilityEvaluator {
       : allCriteria;
 
     if (reasons.length === 0) {
-      reasons.push('All 13 security, boundary, lock, and snapshot checks satisfied. Task is eligible for resume.');
+      if (recommendedStrategy === 'RETRY_FROM_VALIDATED_PLAN') {
+        reasons.push('Contract and plan are validated. Zero files were preserved; task is eligible to retry execution from established plan.');
+      } else {
+        reasons.push('All 13 security, boundary, lock, and snapshot checks satisfied. Task is eligible for resume.');
+      }
+    }
+
+    // Phase 10.11.2: Reconcile stale stored eligibility in persistence if requested
+    if (options.reconcile && task.id && task.resumeEligibility !== eligibility) {
+      try {
+        const { upsertTask } = require('./db');
+        upsertTask({
+          id: task.id,
+          resumeEligibility: eligibility
+        });
+      } catch {}
     }
 
     return {

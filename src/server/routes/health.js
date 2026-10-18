@@ -3,7 +3,7 @@
  */
 
 const { getOrCreateSessionToken } = require('../middleware/security');
-const { VERSION, BUILD_ID, COMMIT_ID } = require('../../config');
+const { VERSION, BUILD_ID, COMMIT_ID, SERVER_START_TIME, resolveGitCommit } = require('../../config');
 const { getDb } = require('../../db');
 
 async function healthRoutes(fastify, options) {
@@ -17,12 +17,16 @@ async function healthRoutes(fastify, options) {
       dbStatus = 'error';
     }
 
+    const currentCommit = resolveGitCommit();
+    const currentBuildId = `10.11.2-${currentCommit}`;
+
     return {
       status: 'ok',
       service: 'ade-orchestrator',
       version: VERSION,
-      buildId: BUILD_ID,
-      commitId: COMMIT_ID,
+      buildId: currentBuildId,
+      commitId: currentCommit,
+      serverStartTime: SERVER_START_TIME,
       pid: process.pid,
       platform: process.platform,
       arch: process.arch,

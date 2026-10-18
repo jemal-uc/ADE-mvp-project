@@ -43,6 +43,19 @@ export interface TaskRecord {
   error?: {
     code: string;
     message: string;
+    classification?: string;
+    terminationTrigger?: string;
+    actualElapsedMs?: number;
+    configuredHardDeadlineMs?: number;
+    effectiveInactivityDeadlineMs?: number;
+    startupGracePeriodMs?: number;
+    hasPreservedFiles?: boolean;
+    partialDiffBytes?: number;
+    partialArtifactId?: string | null;
+    checkpointId?: string;
+    resumeEligibility?: string;
+    resumeReasons?: string[];
+    recommendedStrategy?: string;
   } | null;
   logPath?: string | null;
   revisionCount?: number;
@@ -153,6 +166,8 @@ export interface TaskRecord {
   currentAttemptId?: string | null;
   latestCheckpointId?: string | null;
   resumeEligibility?: string | null;
+  resumeEligibilityReasons?: string[];
+  recommendedStrategy?: string;
 }
 
 export interface AgentInfo {
@@ -488,8 +503,47 @@ export async function validateWorkspace(workspacePath: string): Promise<Workspac
   return res.json();
 }
 
-export async function fetchTasks(status?: string): Promise<{ tasks: TaskRecord[]; count: number }> {
-  const url = status && status !== 'ALL' ? `/api/tasks?status=${encodeURIComponent(status)}` : '/api/tasks';
+export interface FetchTasksParams {
+  status?: string;
+  limit?: number;
+  offset?: number;
+  search?: string;
+  workspace?: string;
+}
+
+export async function fetchTasks(
+  paramsOrStatus?: string | FetchTasksParams
+): Promise<{ tasks: TaskRecord[]; count: number; totalCount?: number; limit?: number; offset?: number }> {
+  let url = '/api/tasks';
+  const queryParams = new URLSearchParams();
+
+  if (typeof paramsOrStatus === 'string') {
+    if (paramsOrStatus && paramsOrStatus !== 'ALL') {
+      queryParams.set('status', paramsOrStatus);
+    }
+  } else if (paramsOrStatus && typeof paramsOrStatus === 'object') {
+    if (paramsOrStatus.status && paramsOrStatus.status !== 'ALL') {
+      queryParams.set('status', paramsOrStatus.status);
+    }
+    if (paramsOrStatus.limit !== undefined) {
+      queryParams.set('limit', String(paramsOrStatus.limit));
+    }
+    if (paramsOrStatus.offset !== undefined) {
+      queryParams.set('offset', String(paramsOrStatus.offset));
+    }
+    if (paramsOrStatus.search && paramsOrStatus.search.trim()) {
+      queryParams.set('search', paramsOrStatus.search.trim());
+    }
+    if (paramsOrStatus.workspace && paramsOrStatus.workspace.trim()) {
+      queryParams.set('workspace', paramsOrStatus.workspace.trim());
+    }
+  }
+
+  const queryString = queryParams.toString();
+  if (queryString) {
+    url += `?${queryString}`;
+  }
+
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch tasks.');
   return res.json();

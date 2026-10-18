@@ -97,6 +97,7 @@ function runProcess(exe, args, cwd, options = {}) {
 
     let currentDeadlineMs = options.hardDeadlineMs || options.timeoutMs || 60000;
     const softDeadlineMs = options.softDeadlineMs || Math.round(currentDeadlineMs * 0.8);
+    const startupGracePeriodMs = options.startupGracePeriodMs || null;
     const noProgressTimeoutMs = options.noProgressTimeoutMs || null;
     const softExtensionMs = options.softExtensionMs || 60000;
     const maxSoftExtensions = options.maxSoftExtensions !== undefined ? options.maxSoftExtensions : 0;
@@ -104,8 +105,11 @@ function runProcess(exe, args, cwd, options = {}) {
 
     let extensionsUsed = 0;
     let lastActivityTime = Date.now();
+    let hasReceivedInitialProgress = false;
+    let lastProgressType = 'NONE';
     let softDeadlineReported = false;
     let lastKnownMtime = 0;
+    let terminationTrigger = null;
 
     if (watchPath && fs.existsSync(watchPath)) {
       try {
@@ -116,6 +120,8 @@ function runProcess(exe, args, cwd, options = {}) {
     proc.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
       lastActivityTime = Date.now();
+      hasReceivedInitialProgress = true;
+      lastProgressType = 'OUTPUT';
       if (typeof options.onProgress === 'function') {
         try { options.onProgress({ type: 'OUTPUT', stream: 'stdout', length: chunk.length }); } catch {}
       }
@@ -124,6 +130,8 @@ function runProcess(exe, args, cwd, options = {}) {
     proc.stderr.on('data', (chunk) => {
       stderr += chunk.toString();
       lastActivityTime = Date.now();
+      hasReceivedInitialProgress = true;
+      lastProgressType = 'OUTPUT';
       if (typeof options.onProgress === 'function') {
         try { options.onProgress({ type: 'OUTPUT', stream: 'stderr', length: chunk.length }); } catch {}
       }
@@ -157,6 +165,8 @@ function runProcess(exe, args, cwd, options = {}) {
           if (currentMtime > lastKnownMtime) {
             lastKnownMtime = currentMtime;
             lastActivityTime = Date.now();
+            hasReceivedInitialProgress = true;
+            lastProgressType = 'FILE_MODIFIED';
             if (typeof options.onProgress === 'function') {
               try { options.onProgress({ type: 'FILE_MODIFIED', path: watchPath }); } catch {}
             }
@@ -164,19 +174,32 @@ function runProcess(exe, args, cwd, options = {}) {
         } catch {}
       }
 
-      // Check stall / no-progress timeout
-      if (noProgressTimeoutMs && inactiveMs >= noProgressTimeoutMs) {
-        timedOut = true;
-        clearInterval(watchdogInterval);
-        killProcessTree();
-        return;
-      }
-
-      // Check soft deadline approaching
+      // Check soft deadline approaching first
       if (!softDeadlineReported && elapsed >= softDeadlineMs) {
         softDeadlineReported = true;
         if (typeof options.onSoftDeadline === 'function') {
           try { options.onSoftDeadline({ elapsedMs: elapsed, deadlineMs: currentDeadlineMs, extensionsUsed }); } catch {}
+        }
+      }
+
+      // Check startup grace period vs active execution stall
+      if (!hasReceivedInitialProgress) {
+        // Startup phase: allow provider to ingest context and plan before emitting output
+        if (startupGracePeriodMs && elapsed >= startupGracePeriodMs) {
+          terminationTrigger = 'STARTUP_INACTIVITY_TIMEOUT';
+          timedOut = true;
+          clearInterval(watchdogInterval);
+          killProcessTree();
+          return;
+        }
+      } else {
+        // Active execution phase: check stall / no-progress timeout
+        if (noProgressTimeoutMs && inactiveMs >= noProgressTimeoutMs) {
+          terminationTrigger = 'NO_PROGRESS_TIMEOUT';
+          timedOut = true;
+          clearInterval(watchdogInterval);
+          killProcessTree();
+          return;
         }
       }
 
@@ -195,6 +218,7 @@ function runProcess(exe, args, cwd, options = {}) {
         }
 
         // Hard timeout reached
+        terminationTrigger = 'HARD_DEADLINE_TIMEOUT';
         timedOut = true;
         clearInterval(watchdogInterval);
         killProcessTree();
@@ -251,6 +275,10 @@ function runProcess(exe, args, cwd, options = {}) {
       const cleanOut = redactSecrets(stdout.trim());
       const cleanErr = redactSecrets(stderr.trim());
       const classification = classifyExecution(code, cleanOut, cleanErr, timedOut);
+      const effectiveTrigger = terminationTrigger || (
+        timedOut ? 'HARD_DEADLINE_TIMEOUT' :
+        (code !== 0 ? 'PROVIDER_EXIT_FAILURE' : 'NONE')
+      );
 
       resolve({
         code: code ?? -1,
@@ -259,6 +287,15 @@ function runProcess(exe, args, cwd, options = {}) {
         durationMs,
         timedOut,
         classification,
+        terminationTrigger: effectiveTrigger,
+        actualElapsedMs: durationMs,
+        configuredHardDeadlineMs: options.hardDeadlineMs || options.timeoutMs || 60000,
+        effectiveInactivityDeadlineMs: noProgressTimeoutMs,
+        startupGracePeriodMs,
+        lastProgressType,
+        lastActivityElapsedMs: Math.max(0, lastActivityTime - startTime),
+        sanitizedStdoutSummary: cleanOut.substring(0, 300),
+        sanitizedStderrSummary: cleanErr.substring(0, 300),
         pid: proc.pid,
         extensionsUsed
       });
@@ -273,6 +310,9 @@ function runProcess(exe, args, cwd, options = {}) {
       const cleanOut = redactSecrets(stdout.trim());
       const cleanErr = redactSecrets(err.message);
       const classification = classifyExecution(-1, cleanOut, cleanErr, timedOut);
+      const effectiveTrigger = terminationTrigger || (
+        timedOut ? 'HARD_DEADLINE_TIMEOUT' : 'PROVIDER_EXIT_FAILURE'
+      );
 
       resolve({
         code: -1,
@@ -281,6 +321,15 @@ function runProcess(exe, args, cwd, options = {}) {
         durationMs,
         timedOut,
         classification,
+        terminationTrigger: effectiveTrigger,
+        actualElapsedMs: durationMs,
+        configuredHardDeadlineMs: options.hardDeadlineMs || options.timeoutMs || 60000,
+        effectiveInactivityDeadlineMs: noProgressTimeoutMs,
+        startupGracePeriodMs,
+        lastProgressType,
+        lastActivityElapsedMs: Math.max(0, lastActivityTime - startTime),
+        sanitizedStdoutSummary: cleanOut.substring(0, 300),
+        sanitizedStderrSummary: cleanErr.substring(0, 300),
         pid: proc.pid,
         extensionsUsed
       });

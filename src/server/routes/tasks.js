@@ -94,17 +94,33 @@ async function taskRoutes(fastify, options) {
    * Lists tasks with optional status and pagination filters.
    */
   fastify.get('/api/tasks', async (req, reply) => {
-    const { status, limit = 50, offset = 0 } = req.query || {};
+    const { status, limit = 50, offset = 0, search, workspace } = req.query || {};
     try {
+      const parsedLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+      const parsedOffset = Math.max(Number(offset) || 0, 0);
+      const filterStatus = status && status !== 'ALL' ? String(status).toUpperCase() : undefined;
+      const filterSearch = search && String(search).trim() ? String(search).trim() : undefined;
+      const filterWorkspace = workspace && String(workspace).trim() ? String(workspace).trim() : undefined;
+
+      const filters = {
+        status: filterStatus,
+        search: filterSearch,
+        workspace: filterWorkspace
+      };
+
+      const totalCount = engine.countTasks ? engine.countTasks(filters) : undefined;
       const tasks = engine.listTasks({
-        status: status ? String(status).toUpperCase() : undefined,
-        limit: Math.min(Number(limit) || 50, 100),
-        offset: Number(offset) || 0
+        ...filters,
+        limit: parsedLimit,
+        offset: parsedOffset
       });
 
       return {
         tasks,
-        count: tasks.length
+        count: tasks.length,
+        totalCount: totalCount !== undefined ? totalCount : tasks.length,
+        limit: parsedLimit,
+        offset: parsedOffset
       };
     } catch (err) {
       reply.code(500).send({
@@ -117,7 +133,7 @@ async function taskRoutes(fastify, options) {
 
   /**
    * GET /api/tasks/:id
-   * Retrieves single task detail by ID including event history.
+   * Retrieves single task detail by ID including event history and live reconciled resume eligibility.
    */
   fastify.get('/api/tasks/:id', async (req, reply) => {
     const { id } = req.params;
@@ -129,6 +145,16 @@ async function taskRoutes(fastify, options) {
         message: `Task "${id}" not found.`
       });
       return;
+    }
+
+    // Phase 10.11.2: Reconcile live resume eligibility against current workspace snapshot & locks
+    if (['TIMED_OUT', 'FAILED', 'INTERRUPTED', 'CANCELED'].includes(task.status)) {
+      try {
+        const liveEval = defaultResumeEligibilityEvaluator.evaluate(task, { reconcile: true });
+        task.resumeEligibility = liveEval.eligibility;
+        task.resumeEligibilityReasons = liveEval.reasons;
+        task.recommendedStrategy = liveEval.recommendedStrategy;
+      } catch {}
     }
 
     return { task };
@@ -576,7 +602,7 @@ async function taskRoutes(fastify, options) {
       return;
     }
 
-    const evaluation = defaultResumeEligibilityEvaluator.evaluate(task);
+    const evaluation = defaultResumeEligibilityEvaluator.evaluate(task, { reconcile: true });
     return {
       taskId: id,
       evaluation

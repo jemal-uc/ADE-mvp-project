@@ -164,7 +164,37 @@ function deriveExecutionBudget(params = {}) {
 
   // Soft deadline is set at 80% of the worker hard deadline
   const workerSoftDeadline = Math.round(workerTimeout * 0.8);
-  const noProgressTimeout = Math.min(120000, Math.round(workerTimeout * 0.2)); // 2 minutes or 20%
+
+  // Phase 10.11.2: Explicit startup grace period and stage-aware inactivity policy
+  // Distinguish startup model loading / context ingestion from active execution stalls.
+  let startupGracePeriod = Math.min(
+    180000, // 3 minutes safe upper bound for startup silence
+    Math.max(
+      Math.min(workerTimeout * 0.5, 30000),
+      Math.round(workerTimeout * 0.6) // 60% of worker budget (e.g. 108s for 180s budget)
+    )
+  );
+  if (userOverrides.startupGracePeriodMs !== undefined || userOverrides.startupGracePeriod !== undefined) {
+    const userGrace = Number(userOverrides.startupGracePeriodMs || userOverrides.startupGracePeriod);
+    if (!isNaN(userGrace) && userGrace > 0) {
+      startupGracePeriod = Math.min(Math.max(userGrace, 500), workerTimeout);
+    }
+  }
+
+  // Inactivity timeout applied once active progress has commenced
+  let noProgressTimeout = Math.min(
+    180000, // 3 minutes safe ceiling
+    Math.max(
+      Math.min(workerTimeout * 0.4, 20000),
+      Math.round(workerTimeout * 0.4) // 40% of worker budget (e.g. 72s for 180s budget)
+    )
+  );
+  if (userOverrides.noProgressTimeoutMs !== undefined || userOverrides.noProgressTimeout !== undefined) {
+    const userNoProg = Number(userOverrides.noProgressTimeoutMs || userOverrides.noProgressTimeout);
+    if (!isNaN(userNoProg) && userNoProg > 0) {
+      noProgressTimeout = Math.min(Math.max(userNoProg, 500), workerTimeout);
+    }
+  }
 
   return {
     category,
@@ -173,6 +203,7 @@ function deriveExecutionBudget(params = {}) {
     planningTimeoutMs: planningTimeout,
     workerTimeoutMs: workerTimeout,
     workerSoftDeadlineMs: workerSoftDeadline,
+    startupGracePeriodMs: startupGracePeriod,
     noProgressTimeoutMs: noProgressTimeout,
     softExtensionMs: base.softExtension,
     maxSoftExtensions: base.maxExtensions,

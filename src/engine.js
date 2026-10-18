@@ -42,6 +42,7 @@ const {
   upsertTask,
   getTask,
   listTasks: dbListTasks,
+  countTasks: dbCountTasks,
   addTaskEvent,
   getTaskEvents,
   createExecutionAttempt,
@@ -254,6 +255,13 @@ class OrchestrationEngine extends EventEmitter {
    */
   listTasks(filters = {}) {
     return dbListTasks(filters);
+  }
+
+  /**
+   * Counts tasks matching optional filters.
+   */
+  countTasks(filters = {}) {
+    return dbCountTasks(filters);
   }
 
   /**
@@ -898,7 +906,17 @@ class OrchestrationEngine extends EventEmitter {
         } else if (isResumedExecution) {
           const checkpoint = getLatestTaskCheckpoint(taskId);
           const pendingCriteria = checkpoint?.pendingCriteria || activeContract.acceptanceCriteria || [];
-          revisionFeedback = `RESUMING EXECUTION (Attempt ${attempt.attemptNumber || 2}):\nPreserved deliverables already exist on disk in ${projectRoots.relativeProjectDir || task.workspace}.\nRemaining criteria to complete:\n${pendingCriteria.map(c => `- ${typeof c === 'string' ? c : (c.description || JSON.stringify(c))}`).join('\n')}\nDO NOT rewrite existing working files from scratch. Complete the implementation satisfying all remaining criteria.`;
+          let preservedCount = 0;
+          try {
+            const currentSnapshot = captureWorkspaceSnapshot(projectRoots.projectRoot);
+            preservedCount = Object.keys(currentSnapshot.files || {}).length;
+          } catch {}
+
+          if (preservedCount > 0) {
+            revisionFeedback = `RESUMING EXECUTION (Attempt ${attempt.attemptNumber || 2}):\nPreserved deliverables already exist on disk in ${projectRoots.relativeProjectDir || task.workspace}.\nRemaining criteria to complete:\n${pendingCriteria.map(c => `- ${typeof c === 'string' ? c : (c.description || JSON.stringify(c))}`).join('\n')}\nDO NOT rewrite existing working files from scratch. Complete the implementation satisfying all remaining criteria.`;
+          } else {
+            revisionFeedback = `RETRYING IMPLEMENTATION FROM VALIDATED PLAN (Attempt ${attempt.attemptNumber || 2}):\nPrevious worker execution timed out before writing files to disk.\nEstablish all required project deliverables from scratch in accordance with the established contract and acceptance criteria:\n${pendingCriteria.map(c => `- ${typeof c === 'string' ? c : (c.description || JSON.stringify(c))}`).join('\n')}\nImplement all target files cleanly within authorized workspace boundaries.`;
+          }
         }
 
         // Phase 10.11: Checkpoint on Worker Start
@@ -926,6 +944,7 @@ class OrchestrationEngine extends EventEmitter {
             timeoutMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
             hardDeadlineMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
             softDeadlineMs: budgetPolicy.workerSoftDeadlineMs,
+            startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
             noProgressTimeoutMs: budgetPolicy.noProgressTimeoutMs,
             softExtensionMs: budgetPolicy.softExtensionMs,
             maxSoftExtensions: budgetPolicy.maxSoftExtensions,
@@ -955,9 +974,17 @@ class OrchestrationEngine extends EventEmitter {
 
         // Check for worker timeout or fatal execution failure
         if (workerResult.timedOut) {
-          // Capture partial diff and telemetry before early exit
+          const trigger = workerResult.terminationTrigger || 'HARD_DEADLINE_TIMEOUT';
+
+          // 1. Capture partial diff and telemetry before early exit
           const partialScope = evaluateScope(task.workspace, baselineSnapshot, activeContract);
           const partialDiff = generateComprehensiveDiff(task.workspace, partialScope);
+          const hasPreservedFiles = Boolean(
+            (partialDiff && partialDiff.trim().length > 0) ||
+            (partialScope.changes?.added?.length > 0) ||
+            (partialScope.changes?.modified?.length > 0)
+          );
+
           let partialArtifact = null;
           if (partialDiff && partialDiff.trim().length > 0) {
             try {
@@ -971,7 +998,19 @@ class OrchestrationEngine extends EventEmitter {
             } catch {}
           }
 
-          // Phase 10.11: Save Checkpoint on Timeout
+          // 2. Persist terminal task status in SQLite FIRST so subsequent eligibility checks evaluate true state
+          validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.TIMED_OUT);
+          upsertTask({
+            id: taskId,
+            status: TASK_STATES.TIMED_OUT,
+            completedAt: new Date().toISOString(),
+            durationMs: Date.now() - executionContext.startTime,
+            gitDiff: partialDiff,
+            scope: partialScope
+          });
+
+          // 3. Finalize checkpoint metadata
+          const resumeStrategy = hasPreservedFiles ? 'CHECKPOINT' : 'RETRY_FROM_VALIDATED_PLAN';
           const timeoutCheckpoint = saveExecutionCheckpoint({
             taskId,
             attemptId: attempt.id,
@@ -983,51 +1022,74 @@ class OrchestrationEngine extends EventEmitter {
             contractHash: activeContract.contractHash,
             contract: activeContract,
             artifacts: partialArtifact ? [partialArtifact] : [],
-            lastMilestone: `Worker timed out in round ${revisionRound} (${workerResult.durationMs}ms)`,
+            lastMilestone: `Worker timed out in round ${revisionRound} (${workerResult.durationMs}ms: ${trigger})`,
             pendingCriteria: activeContract.acceptanceCriteria,
-            resumeStrategy: 'CHECKPOINT',
+            resumeStrategy,
             resumeEligibility: 'RESUME_AVAILABLE'
           });
 
-          // Evaluate resume eligibility
-          const resumeEval = defaultResumeEligibilityEvaluator.evaluate(taskId);
+          // 4. Safely release workspace mutation locks
+          this.lockManager.releaseMutationLock(projectRoots?.projectRoot, taskId);
 
+          // 5. Evaluate resume eligibility against the persisted terminal state
+          const resumeEval = defaultResumeEligibilityEvaluator.evaluate(taskId, {
+            checkpoint: timeoutCheckpoint,
+            reconcile: true
+          });
+
+          // 6. Record durable ExecutionAttempt details with truthful trigger
           updateExecutionAttempt(attempt.id, {
             status: 'TIMED_OUT',
             stage: 'TIMED_OUT',
             completedAt: new Date().toISOString(),
             durationMs: workerResult.durationMs,
-            timeoutReason: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}.`,
+            timeoutReason: `${trigger} after ${workerResult.durationMs}ms in round ${revisionRound}.`,
             diagnostics: {
               classification: workerResult.classification || 'TIMEOUT',
-              partialDiffBytes: partialDiff.length,
+              terminationTrigger: trigger,
+              actualElapsedMs: workerResult.durationMs,
+              configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
+              effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
+              startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
+              lastProgressType: workerResult.lastProgressType || 'NONE',
+              hasPreservedFiles,
+              partialDiffBytes: partialDiff ? partialDiff.length : 0,
               extensionsUsed: workerResult.extensionsUsed || 0,
-              resumeEligibility: resumeEval.eligibility
+              resumeEligibility: resumeEval.eligibility,
+              recommendedStrategy: resumeEval.recommendedStrategy
             }
           });
 
-          validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.TIMED_OUT);
+          // 7. Persist final task error, checkpoint ID, and validated eligibility
           upsertTask({
             id: taskId,
-            status: TASK_STATES.TIMED_OUT,
-            completedAt: new Date().toISOString(),
-            durationMs: Date.now() - executionContext.startTime,
-            gitDiff: partialDiff,
-            scope: partialScope,
             latestCheckpointId: timeoutCheckpoint.id,
             resumeEligibility: resumeEval.eligibility,
             error: {
               code: 'WORKER_TIMEOUT',
               classification: workerResult.classification || 'TIMEOUT',
-              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound}. Preserved checkpoint ${timeoutCheckpoint.id}. Resume available after review.`,
-              remediation: 'Worker exceeded allotted execution deadline. Review preserved deliverables and resume task with an adaptive budget.',
+              terminationTrigger: trigger,
+              actualElapsedMs: workerResult.durationMs,
+              configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
+              effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
+              startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
+              hasPreservedFiles,
+              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound} (${trigger}). Preserved checkpoint ${timeoutCheckpoint.id}.`,
+              remediation: resumeEval.canResume
+                ? (resumeStrategy === 'RETRY_FROM_VALIDATED_PLAN'
+                    ? 'Worker timed out before modifying files. You can safely retry execution from the established plan.'
+                    : 'Worker timed out. Review preserved deliverables and resume execution with an adaptive budget.')
+                : `Resume is currently blocked: ${resumeEval.reasons.join('; ')}`,
               partialDiffBytes: partialDiff ? partialDiff.length : 0,
               partialArtifactId: partialArtifact ? partialArtifact.id : null,
               checkpointId: timeoutCheckpoint.id,
-              resumeEligibility: resumeEval.eligibility
+              resumeEligibility: resumeEval.eligibility,
+              resumeReasons: resumeEval.reasons,
+              recommendedStrategy: resumeEval.recommendedStrategy
             }
           });
 
+          // 8. Publish escalation event with truthful explanation
           recordEvent({
             eventType: EVENT_CLASSES.ESCALATION,
             senderAgentId: 'system',
@@ -1036,21 +1098,31 @@ class OrchestrationEngine extends EventEmitter {
             recipientRole: 'all',
             revisionRound,
             contractHash: activeContract.contractHash,
-            message: `⚠️ Worker execution timed out after ${(workerResult.durationMs / 1000).toFixed(1)}s (Round ${revisionRound}). Captured partial diff (${partialDiff.length} bytes).`,
+            message: `⚠️ Worker execution timed out after ${(workerResult.durationMs / 1000).toFixed(1)}s (Round ${revisionRound}, ${trigger}). Captured partial diff (${partialDiff ? partialDiff.length : 0} bytes).`,
             payload: {
               classification: workerResult.classification || 'TIMEOUT',
+              terminationTrigger: trigger,
               durationMs: workerResult.durationMs,
-              partialDiffBytes: partialDiff.length,
+              actualElapsedMs: workerResult.durationMs,
+              configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
+              effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
+              startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
+              partialDiffBytes: partialDiff ? partialDiff.length : 0,
               partialScopeValid: partialScope.valid,
-              remediation: 'Worker exceeded allotted execution deadline. Configure an extended deadline in task options.'
+              hasPreservedFiles,
+              resumeEligibility: resumeEval.eligibility,
+              recommendedStrategy: resumeEval.recommendedStrategy
             },
             decisionExplanation: {
-              summary: 'Worker execution deadline exceeded',
-              rationale: `Subprocess was terminated after reaching timeout of ${(timeouts.worker / 1000 || 180)}s. Subprocess tree killed cleanly.`,
+              summary: `Worker execution timed out (${trigger})`,
+              rationale: `Subprocess was terminated due to watchdog condition ${trigger} after ${workerResult.durationMs}ms (configured hard deadline: ${(budgetPolicy.workerTimeoutMs / 1000).toFixed(0)}s, startup grace: ${(budgetPolicy.startupGracePeriodMs / 1000).toFixed(0)}s, inactivity limit: ${(budgetPolicy.noProgressTimeoutMs / 1000).toFixed(0)}s). Subprocess tree killed cleanly.`,
               evidence: [
                 `Elapsed time: ${workerResult.durationMs}ms`,
-                `Exit classification: ${workerResult.classification || 'TIMEOUT'}`,
-                `Partial diff preserved: ${partialDiff.length} bytes`
+                `Termination trigger: ${trigger}`,
+                `Configured hard deadline: ${budgetPolicy.workerTimeoutMs}ms`,
+                `Startup grace period: ${budgetPolicy.startupGracePeriodMs}ms`,
+                `Files preserved: ${hasPreservedFiles ? 'yes' : 'none (0 bytes)'}`,
+                `Exit code: ${workerResult.exitCode}`
               ],
               confidenceScore: 1.0
             },
@@ -1058,7 +1130,7 @@ class OrchestrationEngine extends EventEmitter {
             executionStage: TASK_STATES.TIMED_OUT
           });
 
-          emitEvent(TASK_STATES.TIMED_OUT, `Worker agent timed out after ${workerResult.durationMs}ms.`);
+          emitEvent(TASK_STATES.TIMED_OUT, `Worker agent timed out after ${workerResult.durationMs}ms (${trigger}).`);
           logger.setStatus('TIMED_OUT');
           logger.save();
           this._finishExecution(taskId, projectRoots?.projectRoot);

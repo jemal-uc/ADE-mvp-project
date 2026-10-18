@@ -27,8 +27,52 @@ const MAX_WORKER_TIMEOUT_MS = 900000;      // 15 minutes hard ceiling
 const DEFAULT_MAX_REVISIONS = 2;
 const MAX_ALLOWED_REVISIONS = 5;
 
-const BUILD_ID = '10.4.2-b2ce90f';
-const COMMIT_ID = 'b2ce90f';
+const SERVER_START_TIME = new Date().toISOString();
+
+let cachedCommitId = null;
+function resolveGitCommit() {
+  if (cachedCommitId !== null) return cachedCommitId;
+  const repoRoot = path.resolve(__dirname, '..');
+  try {
+    const { execFileSync } = require('child_process');
+    const commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000
+    }).trim();
+    if (commit && /^[0-9a-f]{7,40}$/i.test(commit)) {
+      cachedCommitId = commit;
+      return cachedCommitId;
+    }
+  } catch {}
+
+  // Safe fallback: inspect .git/HEAD directly without shell
+  try {
+    const headFile = path.join(repoRoot, '.git', 'HEAD');
+    if (fs.existsSync(headFile)) {
+      const headContent = fs.readFileSync(headFile, 'utf8').trim();
+      if (headContent.startsWith('ref: ')) {
+        const refRelative = headContent.substring(5).trim();
+        const refPath = path.join(repoRoot, '.git', refRelative);
+        if (fs.existsSync(refPath)) {
+          cachedCommitId = fs.readFileSync(refPath, 'utf8').trim().substring(0, 7);
+          return cachedCommitId;
+        }
+      } else if (/^[0-9a-f]{7,40}$/i.test(headContent)) {
+        cachedCommitId = headContent.substring(0, 7);
+        return cachedCommitId;
+      }
+    }
+  } catch {}
+
+  cachedCommitId = 'UNKNOWN';
+  return cachedCommitId;
+}
+
+const BUILD_VERSION = '10.11.2';
+const COMMIT_ID = resolveGitCommit();
+const BUILD_ID = `${BUILD_VERSION}-${COMMIT_ID}`;
 
 const config = {
   getCodexExe,
@@ -43,8 +87,11 @@ const config = {
   DEFAULT_MAX_REVISIONS,
   MAX_ALLOWED_REVISIONS,
   VERSION: '1.0.0',
+  BUILD_VERSION,
   BUILD_ID,
   COMMIT_ID,
+  SERVER_START_TIME,
+  resolveGitCommit,
   AGENTS: {
     orchestrator: 'OpenAI Codex CLI',
     worker: 'Google Antigravity CLI',

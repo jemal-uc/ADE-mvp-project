@@ -46,8 +46,8 @@ class ResumeCoordinator {
       throw err;
     }
 
-    // Evaluate eligibility
-    const evalResult = this.evaluator.evaluate(task, options);
+    // Evaluate eligibility with automatic state reconciliation
+    const evalResult = this.evaluator.evaluate(task, { ...options, reconcile: true });
     if (!evalResult.canResume && !options.force) {
       const err = new Error(
         `Task "${taskId}" cannot be resumed (${evalResult.eligibility}): ${evalResult.reasons.join('; ')}`
@@ -76,6 +76,11 @@ class ResumeCoordinator {
       ttlMs: options.ttlMs || 15 * 60 * 1000
     });
 
+    const isRetryPlan = evalResult.recommendedStrategy === 'RETRY_FROM_VALIDATED_PLAN';
+    const instructions = isRetryPlan
+      ? 'Contract and plan are validated. Zero files were preserved on disk. Review the adaptive budget and confirm to retry implementation from the established plan.'
+      : 'Please review the preserved deliverables and adaptive execution budget, then confirm resume to launch the Worker.';
+
     return {
       success: true,
       taskId,
@@ -88,7 +93,7 @@ class ResumeCoordinator {
       budget,
       confirmationToken: tokenRecord.token,
       confirmationExpiresAt: tokenRecord.expiresAt,
-      instructions: 'Please review the preserved deliverables and adaptive execution budget, then confirm resume to launch the Worker.'
+      instructions
     };
   }
 
