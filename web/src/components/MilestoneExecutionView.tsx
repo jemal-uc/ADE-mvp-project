@@ -111,19 +111,19 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
   const getStatusBadge = (status: string) => {
     switch (status) {
       case 'PASSED':
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-900/60 text-emerald-300 border border-emerald-600/60">PASSED</span>;
+        return <span className="badge badge-passed">PASSED</span>;
       case 'RUNNING':
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-blue-900/60 text-blue-300 border border-blue-600/60 animate-pulse">RUNNING</span>;
+        return <span className="badge badge-implementing">RUNNING</span>;
       case 'VERIFYING':
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-purple-900/60 text-purple-300 border border-purple-600/60 animate-pulse">VERIFYING</span>;
+        return <span className="badge badge-reviewing">VERIFYING</span>;
       case 'READY':
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-900/60 text-amber-300 border border-amber-600/60">READY</span>;
+        return <span className="badge badge-planning">READY</span>;
       case 'FAILED':
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-red-900/60 text-red-300 border border-red-600/60">FAILED</span>;
+        return <span className="badge badge-failed">FAILED</span>;
       case 'BLOCKED':
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-orange-900/60 text-orange-300 border border-orange-600/60">BLOCKED</span>;
+        return <span className="badge badge-blocked">BLOCKED</span>;
       default:
-        return <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-zinc-800 text-zinc-400 border border-zinc-700">PENDING</span>;
+        return <span className="badge badge-queued">PENDING</span>;
     }
   };
 
@@ -132,58 +132,95 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
 
   if (loading && milestones.length === 0) {
     return (
-      <div className="p-6 text-center text-zinc-400">
-        <div className="inline-block animate-spin w-6 h-6 border-2 border-indigo-500 border-t-transparent rounded-full mb-2"></div>
-        <p>Loading milestone telemetry...</p>
+      <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+        <div className="pulse-dot" style={{ margin: '0 auto 0.75rem auto' }}></div>
+        <p style={{ fontSize: '0.88rem' }}>Loading milestone telemetry...</p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="milestone-container">
       {error && (
-        <div className="p-3 bg-red-950/60 border border-red-800 text-red-200 text-xs rounded-lg">
+        <div style={{
+          padding: '0.75rem 1rem',
+          backgroundColor: 'rgba(239, 68, 68, 0.1)',
+          border: '1px solid rgba(239, 68, 68, 0.3)',
+          borderRadius: '6px',
+          color: '#f87171',
+          fontSize: '0.85rem'
+        }}>
           {error}
         </div>
       )}
+
       {/* Overview Card */}
-      <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-5 shadow-lg">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-zinc-800">
-          <div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <svg className="w-5 h-5 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-              </svg>
-              Milestone Orchestration Progress
-            </h3>
-            <p className="text-sm text-zinc-400 mt-0.5">
-              Phase 10.12 Evidence-driven stage decomposition and verification status
-            </p>
+      <div className="milestone-overview-card">
+        <div className="milestone-card-header">
+          <div className="milestone-title-group">
+            <svg
+              className="w-5 h-5"
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              style={{
+                width: '20px',
+                height: '20px',
+                maxWidth: '20px',
+                maxHeight: '20px',
+                minWidth: '20px',
+                minHeight: '20px',
+                flexShrink: 0,
+                display: 'inline-block',
+                verticalAlign: 'middle',
+                color: '#818cf8'
+              }}
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+            </svg>
+            <div>
+              <h3 className="milestone-title" style={{ margin: 0 }}>
+                Milestone Orchestration Progress
+              </h3>
+              <p className="milestone-subtitle" style={{ margin: 0 }}>
+                Phase 10.12 Evidence-driven stage decomposition and verification status
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs px-2.5 py-1 rounded-md bg-zinc-800 text-zinc-300 font-mono">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <span style={{
+              fontSize: '0.78rem',
+              padding: '0.25rem 0.65rem',
+              borderRadius: '6px',
+              backgroundColor: 'var(--bg-secondary)',
+              color: 'var(--text-secondary)',
+              fontFamily: 'monospace',
+              border: '1px solid var(--border-subtle)'
+            }}>
               {passedCount} / {milestones.length} Completed
             </span>
-            <span className={`text-xs px-2.5 py-1 rounded-md font-mono font-bold ${
-              autoStatus === 'RECOVERING' ? 'bg-amber-900/40 text-amber-300 border border-amber-600/50' :
-              autoStatus === 'PAUSED' ? 'bg-zinc-800 text-zinc-400' :
-              autoStatus === 'NEEDS_HUMAN_REVIEW' ? 'bg-red-900/40 text-red-300 border border-red-600/50' :
-              'bg-emerald-900/40 text-emerald-300 border border-emerald-600/50'
-            }`}>
+            <span className={`badge ${
+              autoStatus === 'RECOVERING' ? 'badge-cancelled' :
+              autoStatus === 'PAUSED' ? 'badge-queued' :
+              autoStatus === 'NEEDS_HUMAN_REVIEW' ? 'badge-failed' :
+              'badge-completed'
+            }`} style={{ padding: '0.35rem 0.65rem', fontSize: '0.75rem' }}>
               Auto-Recovery: {autoStatus}
             </span>
           </div>
         </div>
 
         {/* Progress Bar */}
-        <div className="mt-4">
-          <div className="flex justify-between text-xs text-zinc-400 mb-1">
+        <div style={{ marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
             <span>Progress: {progressPercent}%</span>
             <span>{passedCount} of {milestones.length} milestones verified</span>
           </div>
-          <div className="w-full h-2 bg-zinc-800 rounded-full overflow-hidden">
+          <div className="milestone-progress-bar-bg">
             <div
-              className="h-full bg-indigo-500 transition-all duration-500 rounded-full"
+              className="milestone-progress-bar-fill"
               style={{ width: `${progressPercent}%` }}
             />
           </div>
@@ -191,11 +228,36 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
       </div>
 
       {/* Milestone List */}
-      <div className="space-y-4">
+      <div>
         {milestones.length === 0 ? (
-          <div className="bg-zinc-900/70 border border-dashed border-zinc-800 rounded-xl p-8 text-center text-zinc-400">
-            <p>No milestone decomposition recorded for this task.</p>
-            <p className="text-xs text-zinc-500 mt-1">Milestones are planned during analyst contract establishment.</p>
+          <div className="milestone-empty-state">
+            <svg
+              className="milestone-empty-icon"
+              width="36"
+              height="36"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              style={{
+                width: '36px',
+                height: '36px',
+                maxWidth: '48px',
+                maxHeight: '48px',
+                minWidth: '24px',
+                minHeight: '24px',
+                display: 'block',
+                margin: '0 auto 0.75rem auto',
+                color: 'var(--text-muted)'
+              }}
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+            </svg>
+            <p style={{ fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.25rem', fontSize: '0.9rem' }}>
+              No milestone decomposition recorded for this task.
+            </p>
+            <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: 0 }}>
+              Milestones are planned during analyst contract establishment.
+            </p>
           </div>
         ) : (
           milestones.map((m) => {
@@ -203,43 +265,69 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
             return (
               <div
                 key={m.id}
-                className={`bg-zinc-900/80 border rounded-xl p-5 transition-all ${
-                  isActive
-                    ? 'border-indigo-500/80 ring-1 ring-indigo-500/30 bg-zinc-900'
-                    : m.status === 'PASSED'
-                    ? 'border-emerald-900/50 bg-zinc-900/50'
-                    : 'border-zinc-800'
-                }`}
+                className={`milestone-item ${isActive ? 'active' : ''} ${m.status === 'PASSED' ? 'passed' : ''}`}
               >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <span className="w-7 h-7 rounded-lg bg-zinc-800 flex items-center justify-center text-xs font-mono font-bold text-zinc-300 border border-zinc-700">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <span style={{
+                      width: '28px',
+                      height: '28px',
+                      borderRadius: '6px',
+                      backgroundColor: 'var(--bg-secondary)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '0.75rem',
+                      fontFamily: 'monospace',
+                      fontWeight: 700,
+                      color: 'var(--text-primary)',
+                      border: '1px solid var(--border-color)'
+                    }}>
                       #{m.sequenceOrder}
                     </span>
                     <div>
-                      <h4 className="font-semibold text-white text-base flex items-center gap-2">
+                      <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#fff', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         {m.objective}
                         {isActive && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 uppercase tracking-wider font-bold">
+                          <span style={{
+                            fontSize: '0.65rem',
+                            padding: '0.1rem 0.4rem',
+                            borderRadius: '4px',
+                            backgroundColor: 'rgba(99, 102, 241, 0.2)',
+                            color: '#a5b4fc',
+                            border: '1px solid rgba(99, 102, 241, 0.4)',
+                            textTransform: 'uppercase',
+                            fontWeight: 700
+                          }}>
                             Active
                           </span>
                         )}
                       </h4>
-                      <p className="text-xs text-zinc-400 font-mono mt-0.5">{m.id}</p>
+                      <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                        {m.id}
+                      </p>
                     </div>
                   </div>
                   <div>{getStatusBadge(m.status)}</div>
                 </div>
 
-                {/* Deliverables & Confinement */}
+                {/* Deliverables */}
                 {m.requiredDeliverables && m.requiredDeliverables.length > 0 && (
-                  <div className="mt-3.5 pt-3 border-t border-zinc-800/80">
-                    <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                  <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border-subtle)' }}>
+                    <p style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.4rem' }}>
                       Target Deliverables:
                     </p>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
                       {m.requiredDeliverables.map((d, i) => (
-                        <span key={i} className="text-xs font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700">
+                        <span key={i} style={{
+                          fontSize: '0.75rem',
+                          fontFamily: 'monospace',
+                          padding: '0.2rem 0.5rem',
+                          borderRadius: '4px',
+                          backgroundColor: 'var(--bg-secondary)',
+                          color: 'var(--accent-cyan)',
+                          border: '1px solid var(--border-subtle)'
+                        }}>
                           {d}
                         </span>
                       ))}
@@ -249,34 +337,43 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
 
                 {/* Acceptance Criteria */}
                 {m.acceptanceCriteria && m.acceptanceCriteria.length > 0 && (
-                  <div className="mt-3">
-                    <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1">
+                  <div style={{ marginTop: '0.75rem' }}>
+                    <p style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
                       Acceptance Criteria:
                     </p>
-                    <ul className="list-disc list-inside text-xs text-zinc-300 space-y-0.5">
+                    <ul style={{ paddingLeft: '1.25rem', margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                       {m.acceptanceCriteria.map((c, i) => (
-                        <li key={i}>{c}</li>
+                        <li key={i} style={{ marginBottom: '0.15rem' }}>{c}</li>
                       ))}
                     </ul>
                   </div>
                 )}
 
-                {/* Dependencies & Failure Reason */}
+                {/* Dependencies */}
                 {m.dependencies && m.dependencies.length > 0 && (
-                  <div className="mt-2 text-xs text-zinc-400">
-                    <span className="text-zinc-500">Dependencies:</span> {m.dependencies.join(', ')}
+                  <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                    <span>Dependencies:</span> <strong style={{ color: 'var(--text-secondary)' }}>{m.dependencies.join(', ')}</strong>
                   </div>
                 )}
 
+                {/* Failure Reason */}
                 {m.failureReason && (
-                  <div className="mt-3 p-2.5 rounded bg-red-950/40 border border-red-900/50 text-xs text-red-300">
-                    <span className="font-semibold">Failure Rationale:</span> {m.failureReason}
+                  <div style={{
+                    marginTop: '0.75rem',
+                    padding: '0.6rem 0.85rem',
+                    borderRadius: '6px',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    fontSize: '0.78rem',
+                    color: '#f87171'
+                  }}>
+                    <strong>Failure Rationale:</strong> {m.failureReason}
                   </div>
                 )}
 
                 {/* Checkpoint Reference */}
                 {m.checkpointId && (
-                  <div className="mt-2 text-[11px] text-emerald-400/80 font-mono">
+                  <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: '#34d399', fontFamily: 'monospace' }}>
                     ✓ Verified Checkpoint: {m.checkpointId}
                   </div>
                 )}
@@ -288,55 +385,75 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
 
       {/* Autonomous Recovery Policy & Containment Card */}
       {policy && (
-        <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-5 shadow-lg">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-zinc-800">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <svg className="w-5 h-5 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                </svg>
-                Autonomous Self-Recovery Governance & Policy
-              </h3>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                Pre-authorized recovery boundaries, failure classification whitelist, and circuit breaker caps
-              </p>
+        <div className="milestone-overview-card">
+          <div className="milestone-card-header">
+            <div className="milestone-title-group">
+              <svg
+                className="w-5 h-5"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                style={{
+                  width: '20px',
+                  height: '20px',
+                  maxWidth: '20px',
+                  maxHeight: '20px',
+                  minWidth: '20px',
+                  minHeight: '20px',
+                  flexShrink: 0,
+                  display: 'inline-block',
+                  verticalAlign: 'middle',
+                  color: '#f59e0b'
+                }}
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <div>
+                <h3 className="milestone-title" style={{ margin: 0 }}>
+                  Autonomous Self-Recovery Governance & Policy
+                </h3>
+                <p className="milestone-subtitle" style={{ margin: 0 }}>
+                  Pre-authorized recovery boundaries, failure classification whitelist, and circuit breaker caps
+                </p>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className={`text-xs px-2.5 py-1 rounded-md font-semibold ${
-                policy.userAuthorized ? 'bg-emerald-900/40 text-emerald-300 border border-emerald-600/50' : 'bg-amber-900/40 text-amber-300 border border-amber-600/50'
-              }`}>
+            <div>
+              <span className={`badge ${policy.userAuthorized ? 'badge-completed' : 'badge-cancelled'}`} style={{ padding: '0.35rem 0.65rem' }}>
                 {policy.userAuthorized ? 'User Authorized' : 'Authorization Pending'}
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
-            <div className="bg-zinc-800/50 border border-zinc-700/60 rounded-lg p-3">
-              <p className="text-xs text-zinc-400">Max Recovery Attempts</p>
-              <p className="text-lg font-bold text-white font-mono">{policy.maxRecoveryAttempts}</p>
+          <div className="milestone-policy-grid">
+            <div className="milestone-policy-stat">
+              <div className="milestone-policy-stat-label">Max Recovery Attempts</div>
+              <div className="milestone-policy-stat-val">{policy.maxRecoveryAttempts}</div>
             </div>
-            <div className="bg-zinc-800/50 border border-zinc-700/60 rounded-lg p-3">
-              <p className="text-xs text-zinc-400">Max Task Wall-Clock</p>
-              <p className="text-lg font-bold text-white font-mono">{Math.round(policy.maxTotalTaskDurationMs / 60000)} mins</p>
+            <div className="milestone-policy-stat">
+              <div className="milestone-policy-stat-label">Max Task Wall-Clock</div>
+              <div className="milestone-policy-stat-val">{Math.round(policy.maxTotalTaskDurationMs / 60000)} mins</div>
             </div>
-            <div className="bg-zinc-800/50 border border-zinc-700/60 rounded-lg p-3">
-              <p className="text-xs text-zinc-400">Max Code Revisions</p>
-              <p className="text-lg font-bold text-white font-mono">{policy.maxAllowedRevisions}</p>
+            <div className="milestone-policy-stat">
+              <div className="milestone-policy-stat-label">Max Code Revisions</div>
+              <div className="milestone-policy-stat-val">{policy.maxAllowedRevisions}</div>
             </div>
           </div>
 
-          <div className="mt-4 text-xs text-zinc-400">
-            <span className="font-semibold text-zinc-300">Permitted Classifications:</span>{' '}
+          <div style={{ marginTop: '1rem', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+            <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Permitted Classifications:</span>{' '}
             {policy.permittedClassifications.join(', ')}
           </div>
 
           {/* Action Buttons */}
-          <div className="mt-5 flex flex-wrap gap-2.5">
+          <div style={{ marginTop: '1.25rem', display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
             {!policy.userAuthorized && (
               <button
                 onClick={handleAuthorizePolicy}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white shadow transition-all disabled:opacity-50"
+                className="btn btn-primary"
+                style={{ fontSize: '0.82rem' }}
               >
                 Authorize Autonomous Recovery
               </button>
@@ -345,7 +462,8 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
               <button
                 onClick={handlePause}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-700 hover:bg-amber-600 text-white shadow transition-all disabled:opacity-50"
+                className="btn"
+                style={{ fontSize: '0.82rem', backgroundColor: '#b45309', color: '#fff' }}
               >
                 Pause Auto-Recovery
               </button>
@@ -354,7 +472,8 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
               <button
                 onClick={handleResume}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white shadow transition-all disabled:opacity-50"
+                className="btn"
+                style={{ fontSize: '0.82rem', backgroundColor: '#059669', color: '#fff' }}
               >
                 Resume Auto-Recovery
               </button>
@@ -363,7 +482,8 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
               <button
                 onClick={handleCancel}
                 disabled={actionLoading}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-zinc-800 hover:bg-zinc-700 text-red-300 border border-zinc-700 shadow transition-all disabled:opacity-50"
+                className="btn btn-danger"
+                style={{ fontSize: '0.82rem' }}
               >
                 Cancel Recovery Loop
               </button>
