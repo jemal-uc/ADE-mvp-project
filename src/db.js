@@ -743,6 +743,22 @@ function getDb(dbPath = null) {
       }
     } catch {}
 
+    try {
+      const polCols = db.prepare('PRAGMA table_info(task_recovery_policies)').all().map(c => c.name);
+      if (!polCols.includes('approved_by')) {
+        db.exec("ALTER TABLE task_recovery_policies ADD COLUMN approved_by TEXT");
+      }
+      if (!polCols.includes('revoked_at')) {
+        db.exec("ALTER TABLE task_recovery_policies ADD COLUMN revoked_at TEXT");
+      }
+      if (!polCols.includes('revoked_by')) {
+        db.exec("ALTER TABLE task_recovery_policies ADD COLUMN revoked_by TEXT");
+      }
+      if (!polCols.includes('expires_at')) {
+        db.exec("ALTER TABLE task_recovery_policies ADD COLUMN expires_at TEXT");
+      }
+    } catch {}
+
     const eventCols = db.prepare('PRAGMA table_info(inter_agent_events)').all().map(c => c.name);
     if (!eventCols.includes('schema_version')) {
       db.exec("ALTER TABLE inter_agent_events ADD COLUMN schema_version TEXT NOT NULL DEFAULT '1.0'");
@@ -3258,8 +3274,8 @@ function upsertTaskRecoveryPolicy(policy, db = null) {
         max_allowed_revisions, permitted_classifications_json,
         workspace_auth_reference, require_human_approval_on_scope_violation,
         require_human_approval_on_budget_exhaustion, user_authorized,
-        approved_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        approved_at, approved_by, revoked_at, revoked_by, expires_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       policy.taskId,
@@ -3275,6 +3291,10 @@ function upsertTaskRecoveryPolicy(policy, db = null) {
       policy.requireHumanApprovalOnBudgetExhaustion !== undefined ? (policy.requireHumanApprovalOnBudgetExhaustion ? 1 : 0) : 1,
       policy.userAuthorized ? 1 : 0,
       policy.approvedAt || (policy.userAuthorized ? now : null),
+      policy.approvedBy || null,
+      policy.revokedAt || null,
+      policy.revokedBy || null,
+      policy.expiresAt || null,
       now,
       now
     );
@@ -3295,6 +3315,10 @@ function upsertTaskRecoveryPolicy(policy, db = null) {
         require_human_approval_on_budget_exhaustion = COALESCE(?, require_human_approval_on_budget_exhaustion),
         user_authorized = COALESCE(?, user_authorized),
         approved_at = COALESCE(?, approved_at),
+        approved_by = COALESCE(?, approved_by),
+        revoked_at = COALESCE(?, revoked_at),
+        revoked_by = COALESCE(?, revoked_by),
+        expires_at = COALESCE(?, expires_at),
         updated_at = ?
       WHERE task_id = ?
     `).run(
@@ -3310,6 +3334,10 @@ function upsertTaskRecoveryPolicy(policy, db = null) {
       policy.requireHumanApprovalOnBudgetExhaustion !== undefined ? (policy.requireHumanApprovalOnBudgetExhaustion ? 1 : 0) : null,
       policy.userAuthorized !== undefined ? (policy.userAuthorized ? 1 : 0) : null,
       policy.approvedAt !== undefined ? policy.approvedAt : (policy.userAuthorized ? now : null),
+      policy.approvedBy !== undefined ? policy.approvedBy : null,
+      policy.revokedAt !== undefined ? policy.revokedAt : null,
+      policy.revokedBy !== undefined ? policy.revokedBy : null,
+      policy.expiresAt !== undefined ? policy.expiresAt : null,
       now,
       policy.taskId
     );
@@ -3337,6 +3365,10 @@ function getTaskRecoveryPolicy(taskId, db = null) {
     requireHumanApprovalOnBudgetExhaustion: Boolean(row.require_human_approval_on_budget_exhaustion),
     userAuthorized: Boolean(row.user_authorized),
     approvedAt: row.approved_at,
+    approvedBy: row.approved_by || null,
+    revokedAt: row.revoked_at || null,
+    revokedBy: row.revoked_by || null,
+    expiresAt: row.expires_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };

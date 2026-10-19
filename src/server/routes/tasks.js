@@ -8,6 +8,8 @@ const { engine } = require('../../engine');
 const {
   getTaskEvents,
   getTask,
+  upsertTask,
+  addTaskEvent,
   getConversationMessages,
   listExecutionAttempts,
   getLatestExecutionAttempt,
@@ -27,7 +29,12 @@ const { getArtifact, listTaskArtifacts } = require('../../artifacts');
 const { defaultResumeEligibilityEvaluator } = require('../../resume-evaluator');
 const { defaultResumeCoordinator } = require('../../resume-coordinator');
 const { previewPreflightRecovery, confirmPreflightRecovery } = require('../../recovery-coordinator');
-const { validateRecoveryPolicy, createDefaultRecoveryPolicy } = require('../../recovery/policy');
+const {
+  validateRecoveryPolicy,
+  createDefaultRecoveryPolicy,
+  getPolicyAuthorizationStatus,
+  POLICY_AUTHORIZATION_STATUS
+} = require('../../recovery/policy');
 const { defaultCompletionGateEvaluator } = require('../../completion-gate');
 const { resolveEffectiveValidationPolicy, EFFECTIVE_STRATEGIES } = require('../../validation/policy');
 const { defaultRevalidationCoordinator } = require('../../validation/revalidation-coordinator');
@@ -1067,9 +1074,16 @@ async function taskRoutes(fastify, options) {
       policy = upsertTaskRecoveryPolicy(policy);
     }
 
+    const authorizationStatus = getPolicyAuthorizationStatus(policy);
+
     return {
+      success: true,
       taskId: id,
-      policy,
+      policy: {
+        ...policy,
+        authorizationStatus
+      },
+      authorizationStatus,
       autoRecoveryStatus: task.autoRecoveryStatus || 'IDLE',
       recoveryAttemptsCount: task.recoveryAttemptsCount || 0
     };
@@ -1077,7 +1091,7 @@ async function taskRoutes(fastify, options) {
 
   /**
    * PUT /api/tasks/:id/recovery-policy
-   * Updates or explicitly authorizes the autonomous recovery policy for a task.
+   * Updates or explicitly configures the autonomous recovery policy for a task.
    */
   fastify.put('/api/tasks/:id/recovery-policy', async (req, reply) => {
     const { id } = req.params;
@@ -1107,11 +1121,106 @@ async function taskRoutes(fastify, options) {
     }
 
     const updated = upsertTaskRecoveryPolicy(merged);
+    const authorizationStatus = getPolicyAuthorizationStatus(updated);
 
     return {
       success: true,
       taskId: id,
-      policy: updated
+      policy: updated,
+      authorizationStatus
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/recovery-policy/authorize
+   * Explicitly authorizes autonomous recovery for a task with audit attribution.
+   */
+  fastify.post('/api/tasks/:id/recovery-policy/authorize', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    let policy = getTaskRecoveryPolicy(id);
+    if (!policy) {
+      policy = createDefaultRecoveryPolicy(id, false);
+    }
+
+    const now = new Date().toISOString();
+    const approvedBy = req.body?.approvedBy || 'user';
+    const updated = upsertTaskRecoveryPolicy({
+      ...policy,
+      taskId: id,
+      userAuthorized: true,
+      approvedAt: now,
+      approvedBy,
+      revokedAt: null,
+      revokedBy: null
+    });
+
+    addTaskEvent(id, 'POLICY_AUTHORIZATION', `Autonomous recovery explicitly authorized by ${approvedBy} at ${now}.`, {
+      approvedBy,
+      approvedAt: now
+    });
+
+    return {
+      success: true,
+      taskId: id,
+      policy: updated,
+      authorizationStatus: getPolicyAuthorizationStatus(updated)
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/recovery-policy/revoke
+   * Revokes user authorization for autonomous recovery on a task.
+   */
+  fastify.post('/api/tasks/:id/recovery-policy/revoke', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    let policy = getTaskRecoveryPolicy(id);
+    if (!policy) {
+      policy = createDefaultRecoveryPolicy(id, false);
+    }
+
+    const now = new Date().toISOString();
+    const revokedBy = req.body?.revokedBy || 'user';
+    const updated = upsertTaskRecoveryPolicy({
+      ...policy,
+      taskId: id,
+      userAuthorized: false,
+      revokedAt: now,
+      revokedBy
+    });
+
+    upsertTask({
+      id,
+      autoRecoveryStatus: 'REVOKED'
+    });
+
+    addTaskEvent(id, 'POLICY_REVOCATION', `Autonomous recovery authorization revoked by ${revokedBy} at ${now}.`, {
+      revokedBy,
+      revokedAt: now
+    });
+
+    return {
+      success: true,
+      taskId: id,
+      policy: updated,
+      authorizationStatus: getPolicyAuthorizationStatus(updated)
     };
   });
 

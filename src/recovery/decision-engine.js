@@ -85,10 +85,28 @@ function evaluateRecoveryDecision(params = {}) {
     };
   }
 
+  if (policy.revokedAt) {
+    return {
+      decision: RECOVERY_DECISIONS.STOP_BLOCKED,
+      rationale: `Autonomous recovery policy was explicitly revoked at ${policy.revokedAt}. Autonomous retry is prohibited.`,
+      details: { classification, reason, policyRevoked: true, revokedAt: policy.revokedAt },
+      requiresHumanReview: true
+    };
+  }
+
+  if (policy.expiresAt && Date.now() > new Date(policy.expiresAt).getTime()) {
+    return {
+      decision: RECOVERY_DECISIONS.REQUEST_HUMAN_APPROVAL,
+      rationale: `Autonomous recovery policy expired at ${policy.expiresAt}. Human re-authorization is required.`,
+      details: { classification, reason, policyExpired: true, expiresAt: policy.expiresAt },
+      requiresHumanReview: true
+    };
+  }
+
   if (!policy.userAuthorized) {
     return {
       decision: RECOVERY_DECISIONS.REQUEST_HUMAN_APPROVAL,
-      rationale: 'Autonomous recovery policy has not been explicitly authorized by the user. Requesting human review before proceeding.',
+      rationale: 'Autonomous recovery policy is not authorized by the user. Requesting human review before proceeding.',
       details: { classification, reason, userAuthorized: false },
       requiresHumanReview: true
     };
@@ -132,12 +150,12 @@ function evaluateRecoveryDecision(params = {}) {
     };
   }
 
-  const totalDuration = (task?.totalWallClockMs || 0);
+  const totalDuration = (task?.totalWallClockMs || task?.durationMs || 0);
   const maxDuration = policy.maxTotalTaskDurationMs || 3600000;
   if (totalDuration >= maxDuration) {
     return {
       decision: RECOVERY_DECISIONS.REQUEST_HUMAN_APPROVAL,
-      rationale: `Budget Limit Reached: Maximum cumulative task duration (${Math.round(maxDuration / 1000)}s) exhausted.`,
+      rationale: `Budget Limit Reached: Maximum cumulative task duration (${Math.round(maxDuration / 1000)}s) exhausted (budget exceeded).`,
       details: { totalDuration, maxDuration, limitType: 'MAX_TOTAL_DURATION' },
       requiresHumanReview: true
     };

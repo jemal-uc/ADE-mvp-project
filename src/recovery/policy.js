@@ -94,6 +94,10 @@ function createDefaultRecoveryPolicy(taskId, userAuthorized = false, overrides =
     requireHumanApprovalOnBudgetExhaustion: true,
     userAuthorized: Boolean(userAuthorized || overrides.userAuthorized),
     approvedAt: (userAuthorized || overrides.userAuthorized) ? (overrides.approvedAt || now) : null,
+    approvedBy: overrides.approvedBy || null,
+    revokedAt: overrides.revokedAt || null,
+    revokedBy: overrides.revokedBy || null,
+    expiresAt: overrides.expiresAt || null,
     createdAt: overrides.createdAt || now,
     updatedAt: now
   };
@@ -109,9 +113,37 @@ function createDefaultRecoveryPolicy(taskId, userAuthorized = false, overrides =
   return policy;
 }
 
+const POLICY_AUTHORIZATION_STATUS = Object.freeze({
+  AUTHORIZED: 'AUTHORIZED',
+  AUTHORIZATION_REQUIRED: 'AUTHORIZATION_REQUIRED',
+  NOT_AUTHORIZED: 'NOT_AUTHORIZED',
+  EXPIRED: 'EXPIRED',
+  REVOKED: 'REVOKED'
+});
+
+/**
+ * Computes durable authorization status based on policy attributes.
+ */
+function getPolicyAuthorizationStatus(policy) {
+  if (!policy) return POLICY_AUTHORIZATION_STATUS.NOT_AUTHORIZED;
+  if (policy.revokedAt) return POLICY_AUTHORIZATION_STATUS.REVOKED;
+  if (policy.expiresAt && Date.now() > new Date(policy.expiresAt).getTime()) {
+    return POLICY_AUTHORIZATION_STATUS.EXPIRED;
+  }
+  if (policy.userAuthorized) {
+    return POLICY_AUTHORIZATION_STATUS.AUTHORIZED;
+  }
+  if (policy.enabled === false) {
+    return POLICY_AUTHORIZATION_STATUS.NOT_AUTHORIZED;
+  }
+  return POLICY_AUTHORIZATION_STATUS.AUTHORIZATION_REQUIRED;
+}
+
 module.exports = {
   STRICTLY_PROHIBITED_AUTO_RECOVERIES,
   DEFAULT_PERMITTED_CLASSIFICATIONS,
+  POLICY_AUTHORIZATION_STATUS,
   validateRecoveryPolicy,
-  createDefaultRecoveryPolicy
+  createDefaultRecoveryPolicy,
+  getPolicyAuthorizationStatus
 };

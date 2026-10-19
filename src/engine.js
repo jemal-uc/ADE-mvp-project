@@ -423,6 +423,25 @@ class OrchestrationEngine extends EventEmitter {
     };
     this.activeExecutions.set(taskId, executionContext);
 
+    // Phase 10.12.2: Monotonic Cumulative Execution Budget Timers
+    let cumulativeWallClockMs = task.totalWallClockMs || task.durationMs || 0;
+    let cumulativeWorkerMs = task.totalWorkerTimeMs || 0;
+    let cumulativePlanningMs = task.totalPlanningTimeMs || 0;
+    let cumulativeValidationMs = task.totalValidationTimeMs || 0;
+    const taskExecutionStartTime = Date.now();
+
+    const getCumulativeMetrics = (extra = {}) => {
+      const elapsedWallClock = Date.now() - taskExecutionStartTime;
+      return {
+        totalWallClockMs: cumulativeWallClockMs + elapsedWallClock,
+        totalWorkerTimeMs: cumulativeWorkerMs,
+        totalPlanningTimeMs: cumulativePlanningMs,
+        totalValidationTimeMs: cumulativeValidationMs,
+        durationMs: cumulativeWallClockMs + elapsedWallClock,
+        ...extra
+      };
+    };
+
     const onProgress = options.onProgress || (() => {});
     const emitEvent = (stage, message, data = null) => {
       addTaskEvent(taskId, stage, message, data);
@@ -621,6 +640,7 @@ class OrchestrationEngine extends EventEmitter {
           executionStage: TASK_STATES.PLANNING
         });
 
+        const planStart = Date.now();
         planResult = await analystAgent.executePlan(task.prompt, task.workspace, {
           timeoutMs: timeouts.planning || budgetPolicy.planningTimeoutMs,
           model: analystAgent.model,
@@ -628,6 +648,7 @@ class OrchestrationEngine extends EventEmitter {
           projectRoot: projectRoots.projectRoot,
           relativeProjectDir: projectRoots.relativeProjectDir
         });
+        cumulativePlanningMs += (Date.now() - planStart);
 
         // Deliverable Integrity Validation (Bounded Replanning Loop, Max 2 Attempts)
         let planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
@@ -646,6 +667,7 @@ class OrchestrationEngine extends EventEmitter {
           });
           emitEvent(TASK_STATES.PLANNING, `Plan rejected (${planValidation.errors.join('; ')}). Requesting revised plan from analyst (Attempt ${replanAttempts}/2)...`);
 
+          const replanStart = Date.now();
           planResult = await analystAgent.executePlan(
             `${task.prompt}\n\nCRITICAL: PREVIOUS PLAN WAS REJECTED BY INTENT VALIDATOR:\n- ${planValidation.errors.join('\n- ')}\nYou MUST plan real working code files and executable entrypoints. Do NOT plan only contracts, markdown, or documentation.`,
             task.workspace,
@@ -657,6 +679,7 @@ class OrchestrationEngine extends EventEmitter {
               relativeProjectDir: projectRoots.relativeProjectDir
             }
           );
+          cumulativePlanningMs += (Date.now() - replanStart);
           planValidation = validatePlanAgainstIntent(planResult.taskPlan, userIntent);
         }
 
@@ -775,6 +798,27 @@ class OrchestrationEngine extends EventEmitter {
           pendingCriteria: contract.acceptanceCriteria
         });
       }
+
+      // Phase 10.12 / 10.12.2: Decompose task into sequential milestones and persist in SQLite
+      const milestones = this.milestoneCoordinator.decomposeTaskIntoMilestones(
+        getTask(taskId),
+        planResult.taskPlan,
+        contract
+      );
+
+      recordEvent({
+        eventType: EVENT_CLASSES.SYSTEM_EVENT,
+        senderAgentId: 'orchestrator',
+        senderRole: 'coordinator',
+        recipientAgentId: 'all',
+        recipientRole: 'all',
+        message: `Milestone coordinator initialized ${milestones.length} milestone(s) for task ${taskId}`,
+        payload: {
+          milestoneCount: milestones.length,
+          milestones: milestones.map(m => ({ id: m.id, seq: m.sequenceOrder, objective: m.objective, status: m.status }))
+        },
+        executionStage: 'PLANNING'
+      });
 
       // Check for cancellation
       if (getTask(taskId).status === TASK_STATES.CANCELLED) return this.getTaskStatus(taskId);
@@ -930,315 +974,349 @@ class OrchestrationEngine extends EventEmitter {
           }
         }
 
-        // Phase 10.11: Checkpoint on Worker Start
-        updateExecutionAttempt(attempt.id, { stage: TASK_STATES.IMPLEMENTING });
-        saveExecutionCheckpoint({
-          taskId,
-          attemptId: attempt.id,
-          checkpointType: 'WORKER_STARTED',
-          stage: TASK_STATES.IMPLEMENTING,
-          projectRoot: projectRoots.projectRoot,
-          workspaceRoot: task.workspace,
-          intentHash: userIntent?.intentHash,
-          contractHash: activeContract.contractHash,
-          contract: activeContract,
-          lastMilestone: `Worker implementation started (Round ${revisionRound})`,
-          pendingCriteria: activeContract.acceptanceCriteria
-        });
-
-        // Execute Worker with child process tracking and adaptive watchdog
-        const workerResult = await workerAgent.executeWork(
-          planResult.taskPlan,
-          task.workspace,
-          validatedTargetFile,
-          {
-            timeoutMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
-            hardDeadlineMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
-            softDeadlineMs: budgetPolicy.workerSoftDeadlineMs,
-            startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
-            noProgressTimeoutMs: budgetPolicy.noProgressTimeoutMs,
-            softExtensionMs: budgetPolicy.softExtensionMs,
-            maxSoftExtensions: budgetPolicy.maxSoftExtensions,
-            model: workerAgent.model,
-            contract: activeContract,
-            revisionRound,
-            revisionFeedback,
-            onSpawn: (proc) => {
-              executionContext.activePid = proc.pid;
-            },
-            onProgress: (prog) => {
-              if (prog.type === 'FILE_MODIFIED') {
-                emitEvent(TASK_STATES.IMPLEMENTING, `Worker active progress: modified file in ${projectRoots.relativeProjectDir}`);
-              }
-            },
-            onSoftDeadline: ({ elapsedMs, deadlineMs }) => {
-              emitEvent(TASK_STATES.IMPLEMENTING, `Worker approaching execution deadline (${Math.round(elapsedMs / 1000)}s / ${Math.round(deadlineMs / 1000)}s)...`);
-            },
-            onDeadlineExtended: ({ newDeadlineMs, extensionsUsed, maxExtensions }) => {
-              emitEvent(TASK_STATES.IMPLEMENTING, `Active progress detected. Execution deadline extended to ${Math.round(newDeadlineMs / 1000)}s (${extensionsUsed}/${maxExtensions}).`);
-            }
+        // Phase 10.12 / 10.12.2: Resolve active ready milestone or reset last milestone if revising
+        if (revisionRound > 1) {
+          const allMs = this.milestoneCoordinator.getTaskMilestones(taskId);
+          if (allMs.length > 0) {
+            const lastMs = allMs[allMs.length - 1];
+            this.milestoneCoordinator.resetMilestoneForRetry(lastMs.id);
           }
-        );
+        }
 
-        logger.setPhase(`workerImplementation_round_${revisionRound}`, workerResult);
-        logger.setPhase('workerImplementation', workerResult);
+        let activeMilestone = this.milestoneCoordinator.resolveNextMilestone(taskId);
 
-        // Check for worker timeout or fatal execution failure
-        if (workerResult.timedOut) {
-          const trigger = workerResult.terminationTrigger || 'HARD_DEADLINE_TIMEOUT';
-
-          // 1. Capture partial diff and telemetry before early exit
-          const partialScope = evaluateScope(task.workspace, baselineSnapshot, activeContract);
-          const partialDiff = generateComprehensiveDiff(task.workspace, partialScope);
-          const hasPreservedFiles = Boolean(
-            (partialDiff && partialDiff.trim().length > 0) ||
-            (partialScope.changes?.added?.length > 0) ||
-            (partialScope.changes?.modified?.length > 0)
-          );
-
-          let partialArtifact = null;
-          if (partialDiff && partialDiff.trim().length > 0) {
-            try {
-              partialArtifact = saveArtifact({
-                taskId,
-                artifactType: 'unverified_partial_diff',
-                name: `partial-timeout-round-${revisionRound}.diff`,
-                content: partialDiff,
-                mimeType: 'text/x-diff'
-              });
-            } catch {}
+        // Milestone execution loop: execute all ready / pending milestones sequentially
+        while (activeMilestone) {
+          // Check for cancellation or human review
+          if (getTask(taskId).status === TASK_STATES.CANCELLED) return this.getTaskStatus(taskId);
+          if (getTask(taskId).status === TASK_STATES.NEEDS_HUMAN_REVIEW) {
+            terminalReason = 'NEEDS_HUMAN_REVIEW';
+            break;
           }
 
-          // 2. Persist terminal task status in SQLite FIRST so subsequent eligibility checks evaluate true state
-          validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.TIMED_OUT);
+          // Mark active milestone RUNNING
+          this.milestoneCoordinator.markMilestoneRunning(activeMilestone.id);
+          validateTransition(getTask(taskId).status, TASK_STATES.IMPLEMENTING);
           upsertTask({
             id: taskId,
-            status: TASK_STATES.TIMED_OUT,
-            completedAt: new Date().toISOString(),
-            durationMs: Date.now() - executionContext.startTime,
-            gitDiff: partialDiff,
-            scope: partialScope
+            status: TASK_STATES.IMPLEMENTING,
+            activeMilestoneId: activeMilestone.id,
+            ...getCumulativeMetrics()
           });
 
-          // 3. Finalize checkpoint metadata
-          const resumeStrategy = hasPreservedFiles ? 'CHECKPOINT' : 'RETRY_FROM_VALIDATED_PLAN';
-          const timeoutCheckpoint = saveExecutionCheckpoint({
+          emitEvent(
+            TASK_STATES.IMPLEMENTING,
+            `Executing Milestone ${activeMilestone.sequenceOrder}/${milestones.length}: "${activeMilestone.objective}" with worker agent: ${workerAgent.name}...`
+          );
+
+          // Build scoped worker context for this milestone
+          const scopedContext = this.milestoneCoordinator.buildScopedWorkerContext(
+            getTask(taskId),
+            activeMilestone,
+            activeContract
+          );
+
+          // Check if milestone deliverables exist on disk to set initialization flag
+          const missingDeliverables = (activeMilestone.requiredDeliverables || []).filter(
+            f => !fs.existsSync(path.resolve(task.workspace, f))
+          );
+          const isNewWorkspace = missingDeliverables.length === (activeMilestone.requiredDeliverables || []).length;
+
+          // Milestone baseline snapshot
+          const milestoneBaseline = takeWorkspaceSnapshot(task.workspace);
+
+          // Checkpoint on Milestone/Worker Start
+          updateExecutionAttempt(attempt.id, { stage: TASK_STATES.IMPLEMENTING });
+          saveExecutionCheckpoint({
             taskId,
             attemptId: attempt.id,
-            checkpointType: 'TIMEOUT_PRESERVATION',
-            stage: 'TIMED_OUT',
+            checkpointType: 'WORKER_STARTED',
+            stage: TASK_STATES.IMPLEMENTING,
             projectRoot: projectRoots.projectRoot,
             workspaceRoot: task.workspace,
             intentHash: userIntent?.intentHash,
             contractHash: activeContract.contractHash,
             contract: activeContract,
-            artifacts: partialArtifact ? [partialArtifact] : [],
-            lastMilestone: `Worker timed out in round ${revisionRound} (${workerResult.durationMs}ms: ${trigger})`,
-            pendingCriteria: activeContract.acceptanceCriteria,
-            resumeStrategy,
-            resumeEligibility: 'RESUME_AVAILABLE'
+            lastMilestone: `Milestone ${activeMilestone.sequenceOrder} started: ${activeMilestone.objective}`,
+            pendingCriteria: activeMilestone.acceptanceCriteria
           });
 
-          // 4. Safely release workspace mutation locks
-          this.lockManager.releaseMutationLock(projectRoots?.projectRoot, taskId);
+          const msTargetFile = activeMilestone.requiredDeliverables?.[0] || activeContract.targetFiles[0];
+          const validatedMsTarget = validateTargetPath(task.workspace, msTargetFile);
 
-          // 5. Evaluate resume eligibility against the persisted terminal state
-          const resumeEval = defaultResumeEligibilityEvaluator.evaluate(taskId, {
-            checkpoint: timeoutCheckpoint,
-            reconcile: true
-          });
-
-          // 6. Record durable ExecutionAttempt details with truthful trigger
-          updateExecutionAttempt(attempt.id, {
-            status: 'TIMED_OUT',
-            stage: 'TIMED_OUT',
-            completedAt: new Date().toISOString(),
-            durationMs: workerResult.durationMs,
-            timeoutReason: `${trigger} after ${workerResult.durationMs}ms in round ${revisionRound}.`,
-            diagnostics: {
-              classification: workerResult.classification || 'TIMEOUT',
-              terminationTrigger: trigger,
-              actualElapsedMs: workerResult.durationMs,
-              configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
-              effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
+          const workerStart = Date.now();
+          const workerResult = await workerAgent.executeWork(
+            planResult.taskPlan,
+            task.workspace,
+            validatedMsTarget,
+            {
+              timeoutMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
+              hardDeadlineMs: timeouts.worker || budgetPolicy.workerTimeoutMs,
+              softDeadlineMs: budgetPolicy.workerSoftDeadlineMs,
               startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
-              lastProgressType: workerResult.lastProgressType || 'NONE',
-              hasPreservedFiles,
-              partialDiffBytes: partialDiff ? partialDiff.length : 0,
-              extensionsUsed: workerResult.extensionsUsed || 0,
-              resumeEligibility: resumeEval.eligibility,
-              recommendedStrategy: resumeEval.recommendedStrategy
+              noProgressTimeoutMs: budgetPolicy.noProgressTimeoutMs,
+              softExtensionMs: budgetPolicy.softExtensionMs,
+              maxSoftExtensions: budgetPolicy.maxSoftExtensions,
+              model: workerAgent.model,
+              contract: activeContract,
+              revisionRound,
+              revisionFeedback,
+              scopedPrompt: scopedContext.scopedPrompt,
+              hasNoFiles: isNewWorkspace,
+              isNewWorkspace,
+              onSpawn: (proc) => {
+                executionContext.activePid = proc.pid;
+              },
+              onProgress: (prog) => {
+                if (prog.type === 'FILE_MODIFIED') {
+                  emitEvent(TASK_STATES.IMPLEMENTING, `Worker active progress on milestone ${activeMilestone.sequenceOrder}: modified file in ${projectRoots.relativeProjectDir}`);
+                }
+              },
+              onSoftDeadline: ({ elapsedMs, deadlineMs }) => {
+                emitEvent(TASK_STATES.IMPLEMENTING, `Worker approaching execution deadline for milestone ${activeMilestone.sequenceOrder} (${Math.round(elapsedMs / 1000)}s / ${Math.round(deadlineMs / 1000)}s)...`);
+              },
+              onDeadlineExtended: ({ newDeadlineMs, extensionsUsed, maxExtensions }) => {
+                emitEvent(TASK_STATES.IMPLEMENTING, `Active progress detected. Milestone ${activeMilestone.sequenceOrder} deadline extended to ${Math.round(newDeadlineMs / 1000)}s (${extensionsUsed}/${maxExtensions}).`);
+              }
             }
-          });
+          );
 
-          // 7. Persist final task error, checkpoint ID, and validated eligibility
+          cumulativeWorkerMs += (workerResult.durationMs || (Date.now() - workerStart));
           upsertTask({
             id: taskId,
-            latestCheckpointId: timeoutCheckpoint.id,
-            resumeEligibility: resumeEval.eligibility,
-            error: {
-              code: 'WORKER_TIMEOUT',
-              classification: workerResult.classification || 'TIMEOUT',
-              terminationTrigger: trigger,
-              actualElapsedMs: workerResult.durationMs,
-              configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
-              effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
-              startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
-              hasPreservedFiles,
-              message: `Worker timed out after ${workerResult.durationMs}ms in round ${revisionRound} (${trigger}). Preserved checkpoint ${timeoutCheckpoint.id}.`,
-              remediation: resumeEval.canResume
-                ? (resumeStrategy === 'RETRY_FROM_VALIDATED_PLAN'
-                    ? 'Worker timed out before modifying files. You can safely retry execution from the established plan.'
-                    : 'Worker timed out. Review preserved deliverables and resume execution with an adaptive budget.')
-                : `Resume is currently blocked: ${resumeEval.reasons.join('; ')}`,
-              partialDiffBytes: partialDiff ? partialDiff.length : 0,
-              partialArtifactId: partialArtifact ? partialArtifact.id : null,
-              checkpointId: timeoutCheckpoint.id,
-              resumeEligibility: resumeEval.eligibility,
-              resumeReasons: resumeEval.reasons,
-              recommendedStrategy: resumeEval.recommendedStrategy
+            ...getCumulativeMetrics()
+          });
+
+          logger.setPhase(`workerImplementation_milestone_${activeMilestone.sequenceOrder}_round_${revisionRound}`, workerResult);
+          logger.setPhase('workerImplementation', workerResult);
+
+          // Handle Worker Timeout or Subprocess Crash
+          if (workerResult.timedOut || workerResult.exitCode !== 0) {
+            const trigger = workerResult.terminationTrigger || (workerResult.timedOut ? 'HARD_DEADLINE_TIMEOUT' : 'EXECUTION_ERROR');
+            const partialScope = evaluateScope(task.workspace, milestoneBaseline, activeContract);
+            const partialDiff = generateComprehensiveDiff(task.workspace, partialScope);
+            const hasPreservedFiles = Boolean(
+              (partialDiff && partialDiff.trim().length > 0) ||
+              (partialScope.changes?.added?.length > 0) ||
+              (partialScope.changes?.modified?.length > 0)
+            );
+
+            let partialArtifact = null;
+            if (partialDiff && partialDiff.trim().length > 0) {
+              try {
+                partialArtifact = saveArtifact({
+                  taskId,
+                  artifactType: 'unverified_partial_diff',
+                  name: `partial-timeout-ms-${activeMilestone.sequenceOrder}-round-${revisionRound}.diff`,
+                  content: partialDiff,
+                  mimeType: 'text/x-diff'
+                });
+              } catch {}
             }
-          });
 
-          // 8. Publish escalation event with truthful explanation
-          recordEvent({
-            eventType: EVENT_CLASSES.ESCALATION,
-            senderAgentId: 'system',
-            senderRole: 'system',
-            recipientAgentId: 'all',
-            recipientRole: 'all',
-            revisionRound,
-            contractHash: activeContract.contractHash,
-            message: `⚠️ Worker execution timed out after ${(workerResult.durationMs / 1000).toFixed(1)}s (Round ${revisionRound}, ${trigger}). Captured partial diff (${partialDiff ? partialDiff.length : 0} bytes).`,
-            payload: {
-              classification: workerResult.classification || 'TIMEOUT',
-              terminationTrigger: trigger,
-              durationMs: workerResult.durationMs,
-              actualElapsedMs: workerResult.durationMs,
-              configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
-              effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
-              startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
-              partialDiffBytes: partialDiff ? partialDiff.length : 0,
-              partialScopeValid: partialScope.valid,
-              hasPreservedFiles,
-              resumeEligibility: resumeEval.eligibility,
-              recommendedStrategy: resumeEval.recommendedStrategy
-            },
-            decisionExplanation: {
-              summary: `Worker execution timed out (${trigger})`,
-              rationale: `Subprocess was terminated due to watchdog condition ${trigger} after ${workerResult.durationMs}ms (configured hard deadline: ${(budgetPolicy.workerTimeoutMs / 1000).toFixed(0)}s, startup grace: ${(budgetPolicy.startupGracePeriodMs / 1000).toFixed(0)}s, inactivity limit: ${(budgetPolicy.noProgressTimeoutMs / 1000).toFixed(0)}s). Subprocess tree killed cleanly.`,
-              evidence: [
-                `Elapsed time: ${workerResult.durationMs}ms`,
-                `Termination trigger: ${trigger}`,
-                `Configured hard deadline: ${budgetPolicy.workerTimeoutMs}ms`,
-                `Startup grace period: ${budgetPolicy.startupGracePeriodMs}ms`,
-                `Files preserved: ${hasPreservedFiles ? 'yes' : 'none (0 bytes)'}`,
-                `Exit code: ${workerResult.exitCode}`
-              ],
-              confidenceScore: 1.0
-            },
-            artifactReferences: partialArtifact ? [partialArtifact] : null,
-            executionStage: TASK_STATES.TIMED_OUT
-          });
+            const resumeStrategy = hasPreservedFiles ? 'CHECKPOINT' : 'RETRY_FROM_VALIDATED_PLAN';
+            const timeoutCheckpoint = saveExecutionCheckpoint({
+              taskId,
+              attemptId: attempt.id,
+              checkpointType: 'TIMEOUT_PRESERVATION',
+              stage: 'TIMED_OUT',
+              projectRoot: projectRoots.projectRoot,
+              workspaceRoot: task.workspace,
+              intentHash: userIntent?.intentHash,
+              contractHash: activeContract.contractHash,
+              contract: activeContract,
+              artifacts: partialArtifact ? [partialArtifact] : [],
+              lastMilestone: `Worker timed out on milestone ${activeMilestone.sequenceOrder} (${workerResult.durationMs}ms: ${trigger})`,
+              pendingCriteria: activeMilestone.acceptanceCriteria,
+              resumeStrategy,
+              resumeEligibility: 'RESUME_AVAILABLE'
+            });
 
-          emitEvent(TASK_STATES.TIMED_OUT, `Worker agent timed out after ${workerResult.durationMs}ms (${trigger}).`);
-          logger.setStatus('TIMED_OUT');
-          logger.save();
-          this._finishExecution(taskId, projectRoots?.projectRoot);
-          return this.getTaskStatus(taskId);
-        }
+            // Evaluate resume eligibility against persisted state
+            const resumeEval = defaultResumeEligibilityEvaluator.evaluate(taskId, {
+              checkpoint: timeoutCheckpoint,
+              reconcile: true
+            });
 
-        // Fatal Worker Launch / Execution Failure Handling (Phase 10.9)
-        if (workerResult.exitCode !== 0 || workerResult.classification === 'SPAWN_ERROR' || workerResult.classification === 'PERMISSION_DENIED') {
-          const isFatalLaunch = workerResult.classification === 'SPAWN_ERROR' ||
-            workerResult.classification === 'PERMISSION_DENIED' ||
-            workerResult.classification === 'NOT_FOUND' ||
-            workerResult.classification === 'PROVIDER_LIMIT';
+            // Autonomous Recovery Coordinator (Phase 10.12.2)
+            const recoveryOutcome = await this.recoveryCoordinator.handleExecutionFailure({
+              task: getTask(taskId),
+              milestone: activeMilestone,
+              workerResult,
+              stage: TASK_STATES.IMPLEMENTING
+            });
 
-          recordEvent({
-            eventType: EVENT_CLASSES.ESCALATION,
-            senderAgentId: workerAgent.id,
-            senderRole: 'worker',
-            recipientAgentId: 'orchestrator',
-            recipientRole: 'coordinator',
-            revisionRound,
-            contractHash: activeContract.contractHash,
-            message: `Worker execution failed (Exit Code: ${workerResult.exitCode}, Classification: ${workerResult.classification || 'EXECUTION_ERROR'})`,
-            payload: {
-              revisionRound,
-              exitCode: workerResult.exitCode,
-              durationMs: workerResult.durationMs,
-              classification: workerResult.classification,
-              error: workerResult.error || workerResult.stderrPreview
-            },
-            executionStage: TASK_STATES.IMPLEMENTING
-          });
-
-          if (isFatalLaunch) {
-            const fatalMsg = workerResult.classification === 'PROVIDER_LIMIT'
-              ? `Worker failed due to provider rate limit or quota exhaustion: ${workerResult.error || 'Provider resource exhausted'}`
-              : `Worker failed to execute (${workerResult.classification}): ${workerResult.error || 'Subprocess launch error'}`;
-            validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.FAILED);
-            upsertTask({
-              id: taskId,
-              status: TASK_STATES.FAILED,
+            updateExecutionAttempt(attempt.id, {
+              status: workerResult.timedOut ? 'TIMED_OUT' : 'FAILED',
+              stage: 'TIMED_OUT',
               completedAt: new Date().toISOString(),
-              durationMs: Date.now() - executionContext.startTime,
-              error: {
-                code: workerResult.classification === 'PROVIDER_LIMIT' ? 'PROVIDER_LIMIT' : 'WORKER_EXECUTION_FAILED',
-                classification: workerResult.classification,
-                message: fatalMsg
+              durationMs: workerResult.durationMs,
+              timeoutReason: `${trigger} on milestone ${activeMilestone.sequenceOrder} after ${workerResult.durationMs}ms in round ${revisionRound}.`,
+              diagnostics: {
+                classification: workerResult.classification || (workerResult.timedOut ? 'TIMEOUT' : 'EXECUTION_ERROR'),
+                terminationTrigger: trigger,
+                actualElapsedMs: workerResult.durationMs,
+                configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
+                effectiveInactivityDeadlineMs: budgetPolicy.noProgressTimeoutMs,
+                startupGracePeriodMs: budgetPolicy.startupGracePeriodMs,
+                hasPreservedFiles,
+                milestoneId: activeMilestone.id,
+                recoveryOutcome
               }
             });
-            emitEvent(TASK_STATES.FAILED, fatalMsg);
-            logger.setStatus('FAILED');
-            logger.save();
-            this._finishExecution(taskId, projectRoots?.projectRoot);
-            return this.getTaskStatus(taskId);
+
+            if (recoveryOutcome.requiresHumanReview || !recoveryOutcome.handled || recoveryOutcome.action === 'REQUEST_HUMAN_APPROVAL') {
+              const targetState = workerResult.timedOut ? TASK_STATES.TIMED_OUT : TASK_STATES.NEEDS_HUMAN_REVIEW;
+              validateTransition(TASK_STATES.IMPLEMENTING, targetState);
+              upsertTask({
+                id: taskId,
+                status: targetState,
+                completedAt: new Date().toISOString(),
+                gitDiff: partialDiff,
+                scope: partialScope,
+                latestCheckpointId: timeoutCheckpoint.id,
+                resumeEligibility: resumeEval.eligibility,
+                ...getCumulativeMetrics({
+                  error: {
+                    code: workerResult.timedOut ? 'WORKER_TIMEOUT' : 'WORKER_EXECUTION_FAILED',
+                    classification: workerResult.classification || 'TIMEOUT',
+                    terminationTrigger: trigger,
+                    actualElapsedMs: workerResult.durationMs,
+                    configuredHardDeadlineMs: budgetPolicy.workerTimeoutMs,
+                    hasPreservedFiles,
+                    message: `Worker stopped on milestone ${activeMilestone.sequenceOrder} (${activeMilestone.objective}): ${recoveryOutcome.rationale}`,
+                    recoveryDecision: recoveryOutcome.decision,
+                    recoveryRationale: recoveryOutcome.rationale,
+                    checkpointId: timeoutCheckpoint.id,
+                    resumeEligibility: resumeEval.eligibility
+                  }
+                })
+              });
+
+              recordEvent({
+                eventType: EVENT_CLASSES.ESCALATION,
+                senderAgentId: 'system',
+                senderRole: 'system',
+                recipientAgentId: 'all',
+                recipientRole: 'all',
+                revisionRound,
+                contractHash: activeContract.contractHash,
+                message: `⚠️ Worker stopped on milestone ${activeMilestone.sequenceOrder} (${trigger}). Autonomous recovery held for human review: ${recoveryOutcome.rationale}`,
+                payload: {
+                  milestoneId: activeMilestone.id,
+                  trigger,
+                  recoveryOutcome
+                },
+                executionStage: targetState
+              });
+
+              emitEvent(targetState, `Worker stopped on milestone ${activeMilestone.sequenceOrder}: ${recoveryOutcome.rationale}`);
+              this.lockManager.releaseMutationLock(projectRoots?.projectRoot, taskId);
+              this._finishExecution(taskId, projectRoots?.projectRoot);
+              return this.getTaskStatus(taskId);
+            } else {
+              // Recovery IS authorized! Retry this milestone
+              emitEvent('AUTONOMOUS_RECOVERY', `Autonomous recovery authorized: ${recoveryOutcome.action} (${recoveryOutcome.decision}) - ${recoveryOutcome.rationale}`);
+              recordEvent({
+                eventType: EVENT_CLASSES.SYSTEM_EVENT,
+                senderAgentId: 'orchestrator',
+                senderRole: 'coordinator',
+                recipientAgentId: 'all',
+                recipientRole: 'all',
+                message: `Autonomous recovery executed: ${recoveryOutcome.rationale}`,
+                payload: recoveryOutcome,
+                executionStage: TASK_STATES.IMPLEMENTING
+              });
+              continue;
+            }
           }
-        } else {
-          // Record successful worker execution only on code 0
-          recordEvent({
-            eventType: revisionRound === 1 ? EVENT_TYPES.IMPLEMENTATION_SUBMITTED : EVENT_CLASSES.IMPLEMENTATION_REPORT,
-            senderAgentId: workerAgent.id,
-            senderRole: 'worker',
-            recipientAgentId: 'orchestrator',
-            recipientRole: 'coordinator',
-            revisionRound,
+
+          // Worker succeeded with exit code 0!
+          // Verify milestone deliverables on disk
+          const msVerification = this.milestoneCoordinator.verifyMilestoneDeliverables(
+            activeMilestone,
+            task.workspace
+          );
+
+          if (!msVerification.passed) {
+            emitEvent('MILESTONE_FAILED', `Milestone ${activeMilestone.sequenceOrder} deliverables missing on disk: ${msVerification.missingFiles.join(', ')}`);
+            const recoveryOutcome = await this.recoveryCoordinator.handleExecutionFailure({
+              task: getTask(taskId),
+              milestone: activeMilestone,
+              error: new Error(msVerification.error),
+              workerResult,
+              stage: TASK_STATES.IMPLEMENTING
+            });
+
+            if (recoveryOutcome.requiresHumanReview || !recoveryOutcome.handled) {
+              validateTransition(TASK_STATES.IMPLEMENTING, TASK_STATES.NEEDS_HUMAN_REVIEW);
+              upsertTask({
+                id: taskId,
+                status: TASK_STATES.NEEDS_HUMAN_REVIEW,
+                completedAt: new Date().toISOString(),
+                ...getCumulativeMetrics({
+                  error: {
+                    code: 'MILESTONE_DELIVERABLES_MISSING',
+                    message: `Milestone ${activeMilestone.sequenceOrder} failed: ${msVerification.error}. ${recoveryOutcome.rationale}`
+                  }
+                })
+              });
+              this.lockManager.releaseMutationLock(projectRoots?.projectRoot, taskId);
+              this._finishExecution(taskId, projectRoots?.projectRoot);
+              return this.getTaskStatus(taskId);
+            } else {
+              continue;
+            }
+          }
+
+          // Deliverables verified! Save checkpoint & mark milestone PASSED
+          const msCheckpoint = saveExecutionCheckpoint({
+            taskId,
+            attemptId: attempt.id,
+            checkpointType: 'MILESTONE_COMPLETED',
+            stage: TASK_STATES.IMPLEMENTING,
+            projectRoot: projectRoots.projectRoot,
+            workspaceRoot: task.workspace,
+            intentHash: userIntent?.intentHash,
             contractHash: activeContract.contractHash,
-            message: `Worker ${workerAgent.name} finished code implementation (Round ${revisionRound}, Exit Code: 0, Duration: ${(workerResult.durationMs / 1000).toFixed(1)}s)`,
+            contract: activeContract,
+            lastMilestone: `Milestone ${activeMilestone.sequenceOrder} completed: ${activeMilestone.objective}`,
+            pendingCriteria: activeContract.acceptanceCriteria
+          });
+
+          this.milestoneCoordinator.markMilestonePassed(activeMilestone.id, null, msCheckpoint.id);
+          emitEvent(
+            'MILESTONE_PASSED',
+            `Milestone ${activeMilestone.sequenceOrder} PASSED: "${activeMilestone.objective}" (${msVerification.existingFiles.join(', ')})`,
+            {
+              milestoneId: activeMilestone.id,
+              deliverables: msVerification.existingFiles,
+              checkpointId: msCheckpoint.id
+            }
+          );
+
+          recordEvent({
+            eventType: EVENT_CLASSES.SYSTEM_EVENT,
+            senderAgentId: 'orchestrator',
+            senderRole: 'coordinator',
+            recipientAgentId: 'all',
+            recipientRole: 'all',
+            message: `Milestone ${activeMilestone.sequenceOrder} (${activeMilestone.objective}) passed verification.`,
             payload: {
-              revisionRound,
-              exitCode: 0,
-              durationMs: workerResult.durationMs,
-              timedOut: false,
-              classification: 'STANDARD',
-              stdoutPreview: workerResult.stdoutPreview
+              milestoneId: activeMilestone.id,
+              deliverables: msVerification.existingFiles,
+              checkpointId: msCheckpoint.id
             },
             executionStage: TASK_STATES.IMPLEMENTING
           });
 
-          recordEvent({
-            eventType: EVENT_CLASSES.TOOL_ACTIVITY,
-            senderAgentId: workerAgent.id,
-            senderRole: 'worker',
-            recipientAgentId: 'orchestrator',
-            recipientRole: 'coordinator',
-            revisionRound,
-            contractHash: activeContract.contractHash,
-            message: `Tool activity: File editing applied to sandboxed target ${activeContract.targetFiles.join(', ')}`,
-            payload: {
-              targetFiles: activeContract.targetFiles,
-              toolAction: 'file_edit',
-              toolDetails: 'Tool activity: Applied file edits directly to target file within least-privilege sandbox.'
-            },
-            executionStage: TASK_STATES.IMPLEMENTING
-          });
-        }
+          // Advance to next milestone
+          activeMilestone = this.milestoneCoordinator.resolveNextMilestone(taskId);
+        } // End of while (activeMilestone)
 
         emitEvent(
           TASK_STATES.IMPLEMENTING,
-          `Worker ${workerAgent.name} finished (Exit Code: ${workerResult.exitCode}, Duration: ${(workerResult.durationMs / 1000).toFixed(1)}s)`
+          `Worker ${workerAgent.name} finished milestone implementation sequence.`
         );
 
         // Check for cancellation or human review request
@@ -1324,6 +1402,7 @@ class OrchestrationEngine extends EventEmitter {
 
         let valRecord = null;
         let testEvidence = null;
+        const valStart = Date.now();
 
         if (hasNoChanges && !task.testCmd) {
           valRecord = createValidationRecord({
@@ -1389,6 +1468,7 @@ class OrchestrationEngine extends EventEmitter {
             });
           }
         }
+        cumulativeValidationMs += (Date.now() - valStart);
         lastTestEvidence = testEvidence;
 
         // Build and evaluate Evidence Manifest (Phase 10.4.3)
@@ -1433,7 +1513,8 @@ class OrchestrationEngine extends EventEmitter {
           id: taskId,
           testResults: testEvidence,
           evidenceManifest: evidenceManifest.toJSON(),
-          validationSummary
+          validationSummary,
+          ...getCumulativeMetrics()
         });
         logger.setPhase(`automatedTests_round_${revisionRound}`, testEvidence);
         logger.setPhase(`evidenceManifest_round_${revisionRound}`, evidenceManifest.toJSON());
@@ -1827,7 +1908,8 @@ class OrchestrationEngine extends EventEmitter {
           completedAt: new Date().toISOString(),
           durationMs: totalDurationMs,
           logPath,
-          error: null
+          error: null,
+          ...getCumulativeMetrics()
         });
 
         recordEvent({
@@ -1964,7 +2046,8 @@ class OrchestrationEngine extends EventEmitter {
         error: {
           code: failureCode,
           message: failureMessage
-        }
+        },
+        ...getCumulativeMetrics()
       });
 
       if (finalState === TASK_STATES.NEEDS_HUMAN_REVIEW) {

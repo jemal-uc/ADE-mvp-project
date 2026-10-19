@@ -3,7 +3,8 @@ import type { TaskMilestone, TaskRecoveryPolicy } from '../api';
 import {
   getTaskMilestones,
   getTaskRecoveryPolicy,
-  updateTaskRecoveryPolicy,
+  authorizeTaskRecoveryPolicy,
+  revokeTaskRecoveryPolicy,
   pauseTaskRecovery,
   resumeTaskRecovery,
   cancelTaskRecovery
@@ -55,14 +56,31 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
     if (!policy) return;
     try {
       setActionLoading(true);
-      const res = await updateTaskRecoveryPolicy(taskId, {
-        enabled: true,
-        userAuthorized: true
+      const res = await authorizeTaskRecoveryPolicy(taskId, {
+        approvedBy: 'web-user'
       });
       setPolicy(res.policy);
       if (onRefresh) onRefresh();
     } catch (err: any) {
       alert(`Failed to authorize recovery policy: ${err.message}`);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRevokePolicy = async () => {
+    if (!policy) return;
+    if (!confirm('Are you sure you want to revoke autonomous recovery authorization for this task?')) return;
+    try {
+      setActionLoading(true);
+      const res = await revokeTaskRecoveryPolicy(taskId, {
+        revokedBy: 'web-user',
+        reason: 'Revoked by user via Web UI'
+      });
+      setPolicy(res.policy);
+      if (onRefresh) onRefresh();
+    } catch (err: any) {
+      alert(`Failed to revoke recovery authorization: ${err.message}`);
     } finally {
       setActionLoading(false);
     }
@@ -420,9 +438,19 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
               </div>
             </div>
             <div>
-              <span className={`badge ${policy.userAuthorized ? 'badge-completed' : 'badge-cancelled'}`} style={{ padding: '0.35rem 0.65rem' }}>
-                {policy.userAuthorized ? 'User Authorized' : 'Authorization Pending'}
-              </span>
+              {(() => {
+                const authStatus = policy.authorizationStatus || (policy.userAuthorized ? 'AUTHORIZED' : 'AUTHORIZATION_REQUIRED');
+                if (authStatus === 'AUTHORIZED') {
+                  return <span className="badge badge-completed" style={{ padding: '0.35rem 0.65rem' }}>AUTHORIZED</span>;
+                }
+                if (authStatus === 'REVOKED') {
+                  return <span className="badge badge-failed" style={{ padding: '0.35rem 0.65rem' }}>REVOKED</span>;
+                }
+                if (authStatus === 'EXPIRED') {
+                  return <span className="badge badge-cancelled" style={{ padding: '0.35rem 0.65rem' }}>EXPIRED</span>;
+                }
+                return <span className="badge badge-planning" style={{ padding: '0.35rem 0.65rem' }}>AUTHORIZATION REQUIRED</span>;
+              })()}
             </div>
           </div>
 
@@ -446,9 +474,20 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
             {policy.permittedClassifications.join(', ')}
           </div>
 
+          {policy.approvedAt && (
+            <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: '#34d399' }}>
+              ✓ Authorized by {policy.approvedBy || 'user'} at {new Date(policy.approvedAt).toLocaleString()}
+            </div>
+          )}
+          {policy.revokedAt && (
+            <div style={{ marginTop: '0.5rem', fontSize: '0.75rem', color: '#f87171' }}>
+              ⚠️ Authorization revoked by {policy.revokedBy || 'user'} at {new Date(policy.revokedAt).toLocaleString()}
+            </div>
+          )}
+
           {/* Action Buttons */}
           <div style={{ marginTop: '1.25rem', display: 'flex', flexWrap: 'wrap', gap: '0.6rem' }}>
-            {!policy.userAuthorized && (
+            {(!policy.userAuthorized || policy.authorizationStatus === 'REVOKED' || policy.authorizationStatus === 'EXPIRED') ? (
               <button
                 onClick={handleAuthorizePolicy}
                 disabled={actionLoading}
@@ -456,6 +495,15 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
                 style={{ fontSize: '0.82rem' }}
               >
                 Authorize Autonomous Recovery
+              </button>
+            ) : (
+              <button
+                onClick={handleRevokePolicy}
+                disabled={actionLoading}
+                className="btn btn-danger"
+                style={{ fontSize: '0.82rem' }}
+              >
+                Revoke Authorization
               </button>
             )}
             {autoStatus === 'RECOVERING' && (
@@ -482,8 +530,8 @@ export const MilestoneExecutionView: React.FC<MilestoneExecutionViewProps> = ({ 
               <button
                 onClick={handleCancel}
                 disabled={actionLoading}
-                className="btn btn-danger"
-                style={{ fontSize: '0.82rem' }}
+                className="btn"
+                style={{ fontSize: '0.82rem', backgroundColor: '#4b5563', color: '#fff' }}
               >
                 Cancel Recovery Loop
               </button>

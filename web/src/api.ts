@@ -226,7 +226,12 @@ export interface TaskRecoveryPolicy {
   requireHumanApprovalOnScopeViolation: boolean;
   requireHumanApprovalOnBudgetExhaustion: boolean;
   userAuthorized: boolean;
+  authorizationStatus?: 'AUTHORIZED' | 'AUTHORIZATION_REQUIRED' | 'NOT_AUTHORIZED' | 'EXPIRED' | 'REVOKED';
   approvedAt?: string | null;
+  approvedBy?: string | null;
+  revokedAt?: string | null;
+  revokedBy?: string | null;
+  expiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1904,6 +1909,51 @@ export async function cancelTaskRecovery(taskId: string): Promise<{ success: boo
   if (!res.ok) throw new Error(`Failed to cancel task recovery: ${res.statusText}`);
   return res.json();
 }
+
+export async function authorizeTaskRecoveryPolicy(
+  taskId: string,
+  options: {
+    approvedBy?: string;
+    maxRecoveryAttempts?: number;
+    maxWallClockMs?: number;
+    maxWorkerMs?: number;
+    allowedClassifications?: string[];
+    expiresAt?: string;
+  } = {}
+): Promise<{ success: boolean; taskId: string; policy: TaskRecoveryPolicy; authorizationStatus: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery-policy/authorize`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to authorize recovery policy: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function revokeTaskRecoveryPolicy(
+  taskId: string,
+  options: {
+    revokedBy?: string;
+    reason?: string;
+  } = {}
+): Promise<{ success: boolean; taskId: string; policy: TaskRecoveryPolicy; authorizationStatus: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery-policy/revoke`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(options)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to revoke recovery policy: ${res.statusText}`);
+  }
+  return res.json();
+}
+
 
 
 

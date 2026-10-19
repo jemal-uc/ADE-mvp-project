@@ -6,8 +6,81 @@
  * worker context scoping, and milestone-level validation evidence.
  */
 
+const fs = require('fs');
+const path = require('path');
 const db = require('../db');
 const { MILESTONE_STATES, canTransitionMilestone, createMilestoneDefinition } = require('./model');
+const { isOrchestrationGovernanceFile } = require('../contract');
+
+/**
+ * Extracts structured milestones from natural language implementation instructions if present.
+ */
+function extractMilestonesFromInstructions(instructions, contract, taskId) {
+  if (!instructions || typeof instructions !== 'string') return [];
+
+  const regex = /(?:^|\n)(?:M(\d+)|Milestone\s*(\d+))[\s:—–-]+([^\n]+)([\s\S]*?)(?=(?:\n(?:M\d+|Milestone\s*\d+)[\s:—–-])|$)/gi;
+  const sections = [];
+  let match;
+  while ((match = regex.exec(instructions)) !== null) {
+    const seq = parseInt(match[1] || match[2], 10);
+    const title = (match[3] || '').trim();
+    const body = (match[4] || '').trim();
+    sections.push({ seq, title, body });
+  }
+
+  if (sections.length < 2) return [];
+
+  // Filter application deliverables from contract
+  const allTargetFiles = (contract?.targetFiles || []).filter(f => !isOrchestrationGovernanceFile(f));
+  const created = [];
+  let prevId = null;
+
+  for (let i = 0; i < sections.length; i++) {
+    const s = sections[i];
+    const msId = `MS-${taskId}-${s.seq || (i + 1)}`;
+    const deps = prevId ? [prevId] : [];
+
+    // Associate target files mentioned in section text
+    const fullSectionText = `${s.title} ${s.body}`.toLowerCase();
+    let relevantDeliverables = allTargetFiles.filter(tf => {
+      const base = path.basename(tf).toLowerCase();
+      return fullSectionText.includes(base) || fullSectionText.includes(tf.toLowerCase());
+    });
+
+    // If no specific file matched or this is an application milestone, distribute or share
+    if (relevantDeliverables.length === 0) {
+      relevantDeliverables = i === 0 ? allTargetFiles : (created[0]?.requiredDeliverables || allTargetFiles);
+    }
+
+    // Filter acceptance criteria
+    const criteria = (contract?.acceptanceCriteria || []).filter(c => {
+      const lower = c.toLowerCase();
+      return !isOrchestrationGovernanceFile(c) && (
+        fullSectionText.includes(lower.substring(0, 20)) ||
+        relevantDeliverables.some(tf => lower.includes(path.basename(tf).toLowerCase()))
+      );
+    });
+
+    const milestoneDef = {
+      id: msId,
+      taskId,
+      sequenceOrder: s.seq || (i + 1),
+      dependencies: deps,
+      objective: s.title || `Milestone ${s.seq || (i + 1)}`,
+      instructionBody: s.body,
+      requiredDeliverables: relevantDeliverables,
+      allowedFiles: contract?.allowedModifications ? contract.allowedModifications.filter(f => !isOrchestrationGovernanceFile(f)) : relevantDeliverables,
+      acceptanceCriteria: criteria.length > 0 ? criteria : contract?.acceptanceCriteria || [],
+      executionBudget: {},
+      status: i === 0 ? MILESTONE_STATES.READY : MILESTONE_STATES.PENDING
+    };
+
+    created.push(milestoneDef);
+    prevId = msId;
+  }
+
+  return created;
+}
 
 class MilestoneCoordinator {
   /**
@@ -30,19 +103,36 @@ class MilestoneCoordinator {
     const createdMilestones = [];
 
     if (Array.isArray(rawMilestones) && rawMilestones.length > 0) {
-      // Multi-milestone workflow
+      // Multi-milestone workflow from structured plan
+      // Map raw milestone IDs to task-scoped unique IDs to prevent cross-task collisions
+      const idMap = new Map();
+      for (let i = 0; i < rawMilestones.length; i++) {
+        const item = rawMilestones[i];
+        const rawId = item.id || `MS-${i + 1}`;
+        const scopedId = (item.id && item.id.includes(task.id))
+          ? item.id
+          : `MS-${task.id}-${item.sequenceOrder || (i + 1)}`;
+        idMap.set(rawId, scopedId);
+      }
+
       let prevId = null;
       for (let i = 0; i < rawMilestones.length; i++) {
         const item = rawMilestones[i];
-        const msId = item.id || `MS-${task.id}-${i + 1}`;
         const seq = item.sequenceOrder || (i + 1);
-        const deps = item.dependencies && Array.isArray(item.dependencies)
-          ? item.dependencies
-          : (prevId ? [prevId] : []);
+        const rawId = item.id || `MS-${seq}`;
+        const msId = idMap.get(rawId) || `MS-${task.id}-${seq}`;
 
-        const deliverables = item.requiredDeliverables || item.targetFiles || (item.targetFile ? [item.targetFile] : []);
-        const allowed = item.allowedFiles || deliverables || contract?.allowedModifications || [];
-        const criteria = item.acceptanceCriteria || [];
+        let deps = [];
+        if (item.dependencies && Array.isArray(item.dependencies) && item.dependencies.length > 0) {
+          deps = item.dependencies.map(d => idMap.get(d) || d);
+        } else if (prevId) {
+          deps = [prevId];
+        }
+
+        const rawDeliverables = item.requiredDeliverables || item.targetFiles || (item.targetFile ? [item.targetFile] : []);
+        const deliverables = rawDeliverables.filter(f => !isOrchestrationGovernanceFile(f));
+        const allowed = (item.allowedFiles || deliverables || contract?.allowedModifications || []).filter(f => !isOrchestrationGovernanceFile(f));
+        const criteria = (item.acceptanceCriteria || []).filter(c => !isOrchestrationGovernanceFile(c));
 
         const def = createMilestoneDefinition({
           id: msId,
@@ -50,9 +140,9 @@ class MilestoneCoordinator {
           sequenceOrder: seq,
           dependencies: deps,
           objective: item.objective || item.taskDescription || item.title || `Milestone ${seq}`,
-          requiredDeliverables: deliverables,
-          allowedFiles: allowed,
-          acceptanceCriteria: criteria,
+          requiredDeliverables: deliverables.length > 0 ? deliverables : (contract?.targetFiles || []).filter(f => !isOrchestrationGovernanceFile(f)),
+          allowedFiles: allowed.length > 0 ? allowed : deliverables,
+          acceptanceCriteria: criteria.length > 0 ? criteria : contract?.acceptanceCriteria || [],
           executionBudget: item.executionBudget || {},
           status: i === 0 ? MILESTONE_STATES.READY : MILESTONE_STATES.PENDING
         });
@@ -62,28 +152,41 @@ class MilestoneCoordinator {
         prevId = msId;
       }
     } else {
-      // Single milestone workflow (e.g. single HTML landing page, bug fix)
-      const targetFiles = contract?.targetFiles || (plan?.targetFile ? [plan.targetFile] : []);
-      const allowed = contract?.allowedModifications || targetFiles;
-      const criteria = contract?.acceptanceCriteria || plan?.acceptanceCriteria || [];
+      // Check if implementation instructions contain distinct milestones
+      const instructions = plan?.implementationInstructions || contract?.implementationInstructions || '';
+      const parsedMilestones = extractMilestonesFromInstructions(instructions, contract, task.id);
 
-      const def = createMilestoneDefinition({
-        id: `MS-${task.id}-1`,
-        taskId: task.id,
-        sequenceOrder: 1,
-        dependencies: [],
-        objective: plan?.taskDescription || task.prompt || 'Execute Task Deliverables',
-        requiredDeliverables: targetFiles,
-        allowedFiles: allowed,
-        acceptanceCriteria: criteria,
-        executionBudget: {
-          timeoutMs: task.durationMs || 180000
-        },
-        status: MILESTONE_STATES.READY
-      });
+      if (parsedMilestones.length > 1) {
+        for (const item of parsedMilestones) {
+          const def = createMilestoneDefinition(item);
+          const created = db.createTaskMilestone(def);
+          createdMilestones.push(created);
+        }
+      } else {
+        // Single milestone workflow (e.g. single HTML landing page, bug fix)
+        const rawTargetFiles = contract?.targetFiles || (plan?.targetFile ? [plan.targetFile] : []);
+        const targetFiles = rawTargetFiles.filter(f => !isOrchestrationGovernanceFile(f));
+        const allowed = (contract?.allowedModifications || targetFiles).filter(f => !isOrchestrationGovernanceFile(f));
+        const criteria = (contract?.acceptanceCriteria || plan?.acceptanceCriteria || []).filter(c => !isOrchestrationGovernanceFile(c));
 
-      const created = db.createTaskMilestone(def);
-      createdMilestones.push(created);
+        const def = createMilestoneDefinition({
+          id: `MS-${task.id}-1`,
+          taskId: task.id,
+          sequenceOrder: 1,
+          dependencies: [],
+          objective: plan?.taskDescription || task.prompt || 'Execute Task Deliverables',
+          requiredDeliverables: targetFiles.length > 0 ? targetFiles : rawTargetFiles,
+          allowedFiles: allowed.length > 0 ? allowed : targetFiles,
+          acceptanceCriteria: criteria,
+          executionBudget: {
+            timeoutMs: task.durationMs || 180000
+          },
+          status: MILESTONE_STATES.READY
+        });
+
+        const created = db.createTaskMilestone(def);
+        createdMilestones.push(created);
+      }
     }
 
     // Set active milestone on task
@@ -167,17 +270,32 @@ class MilestoneCoordinator {
       ? `\nACCEPTANCE CRITERIA FOR THIS MILESTONE:\n${milestone.acceptanceCriteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
       : '';
 
+    const missingDeliverables = (milestone.requiredDeliverables || []).filter(
+      d => task?.workspace && !fs.existsSync(path.resolve(task.workspace, d))
+    );
+
+    let initializationNotice = '';
+    if (missingDeliverables.length > 0) {
+      initializationNotice = `\n\nWORKSPACE INITIALIZATION NOTICE:\nThe following target deliverable(s) do NOT exist on disk yet:\n${missingDeliverables.map(d => `- ${d}`).join('\n')}\nDirectly CREATE these required file(s) with their complete implementation using your file creation tool.\nDo NOT attempt to read, view, or check non-existent files before creating them.`;
+    }
+
+    const milestoneInstructions = milestone.instructionBody
+      ? `MILESTONE INSTRUCTIONS:\n${milestone.instructionBody}`
+      : (contract?.implementationInstructions || task.prompt);
+
     const scopedPrompt = `### ACTIVE MILESTONE [${milestone.sequenceOrder}]: ${milestone.objective}
 
-${contract?.implementationInstructions || task.prompt}
+${milestoneInstructions}
 ${deliverablesText}
 ${allowedFilesText}
 ${criteriaText}
 ${contextSummary}
+${initializationNotice}
 
 CRITICAL RULES:
 - Work ONLY on the deliverables and criteria assigned to this milestone.
-- Do NOT modify files outside the allowed modifications list.
+- Directly implement files using file creation/edit tools. Do NOT run shell commands or test runners in terminal.
+- Do NOT create or edit internal orchestrator files (checkpoints.json, analyst-verification.json, qa-review.json, evidence-manifest.json). ADE Orchestrator automatically tracks verification and checkpoints.
 - Conclude immediately once the files for this milestone have been created or updated.`;
 
     return {
@@ -242,6 +360,63 @@ CRITICAL RULES:
       failureReason: null
     });
   }
+
+  /**
+   * Verifies that the required deliverables for a milestone exist on disk and are non-empty.
+   */
+  static verifyMilestoneDeliverables(milestone, workspaceRoot) {
+    if (!milestone || !workspaceRoot) {
+      return { passed: false, missingFiles: [], existingFiles: [], error: 'Invalid milestone or workspaceRoot' };
+    }
+    const required = milestone.requiredDeliverables || [];
+    if (required.length === 0) {
+      return { passed: true, missingFiles: [], existingFiles: [], details: 'No required deliverables specified for milestone.' };
+    }
+
+    const missingFiles = [];
+    const existingFiles = [];
+    for (const relPath of required) {
+      const fullPath = path.resolve(workspaceRoot, relPath);
+      if (!fs.existsSync(fullPath)) {
+        missingFiles.push(relPath);
+      } else {
+        try {
+          const stats = fs.statSync(fullPath);
+          if (stats.size === 0) {
+            missingFiles.push(`${relPath} (0 bytes)`);
+          } else {
+            existingFiles.push(relPath);
+          }
+        } catch {
+          missingFiles.push(relPath);
+        }
+      }
+    }
+
+    const passed = missingFiles.length === 0;
+    return {
+      passed,
+      missingFiles,
+      existingFiles,
+      error: passed ? null : `Required deliverables missing or empty on disk: ${missingFiles.join(', ')}`
+    };
+  }
+
+  /**
+   * Retrieves all milestones for a given task ID.
+   */
+  static getTaskMilestones(taskId) {
+    return db.listTaskMilestones(taskId);
+  }
+
+  /**
+   * Updates milestone progress in SQLite.
+   */
+  static updateMilestoneProgress(milestoneId, updates) {
+    return db.updateTaskMilestone(milestoneId, updates);
+  }
 }
+
+MilestoneCoordinator.MILESTONE_STATES = MILESTONE_STATES;
 
 module.exports = MilestoneCoordinator;

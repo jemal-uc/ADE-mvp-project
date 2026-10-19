@@ -194,6 +194,10 @@ function buildAnalystPrompt(taskPrompt, workspacePath, options = {}) {
     ? options.relativeProjectDir
     : (userIntent?.targetDirectory || null);
 
+  const sampleTarget1 = relativeProjectDir ? `${relativeProjectDir}/main.py` : 'primary/entrypoint/file.py';
+  const sampleTarget2 = relativeProjectDir ? `${relativeProjectDir}/frontend/App.tsx` : 'supporting/component/file.tsx';
+  const sampleDir = relativeProjectDir ? `"${relativeProjectDir}"` : '"project-directory-if-applicable"';
+
   let deliverableGuidance = '';
   if (deliverableType === 'APPLICATION') {
     deliverableGuidance = `
@@ -201,7 +205,26 @@ DELIVERABLE INTEGRITY MANDATE:
 The user has requested a working APPLICATION or software deliverable.
 You MUST plan actual source code files, entrypoints, and runtime configurations.
 STRICTLY FORBIDDEN: Planning ONLY documentation, plans, or contract files (such as "implementation-contract.json", "plan.md", or "README.md").
-Any plan targeting only non-executable documentation or contract documents will be REJECTED by the intent validator.`;
+Any plan targeting only non-executable documentation or contract documents will be REJECTED by the intent validator.
+
+ORCHESTRATION & EVIDENCE INTEGRITY MANDATE:
+Do NOT include orchestrator governance files (such as checkpoints.json, analyst-verification.json, qa-review.json, or evidence-manifest.json) in "targetFile" or "targetFiles".
+Verification evidence, checkpoints, and QA reviews are generated and managed strictly by ADE Orchestrator.
+The worker's targetFile and targetFiles MUST be genuine application deliverables (e.g., HTML, CSS, JavaScript, TypeScript, Python, config files).
+
+STRUCTURED MILESTONES (Phase 10.12):
+If the user requests a multi-stage, sequential, or milestone-based task, produce structured milestones in an optional "milestones" array:
+"milestones": [
+  {
+    "id": "MS-1",
+    "sequenceOrder": 1,
+    "objective": "Stage 1 objective",
+    "requiredDeliverables": ["${sampleTarget1}"],
+    "allowedFiles": ["${sampleTarget1}"],
+    "acceptanceCriteria": ["Criterion 1"],
+    "dependencies": []
+  }
+]`;
   }
 
   let projectDirGuidance = '';
@@ -214,10 +237,6 @@ You MUST set "allowedDirectories": ["${relativeProjectDir}"].
 All file paths in "targetFile" and "targetFiles" MUST be prefixed with "${relativeProjectDir}/".
 Do NOT place implementation files in the root workspace directory unless they are root-level project descriptors.`;
   }
-
-  const sampleTarget1 = relativeProjectDir ? `${relativeProjectDir}/main.py` : 'primary/entrypoint/file.py';
-  const sampleTarget2 = relativeProjectDir ? `${relativeProjectDir}/frontend/App.tsx` : 'supporting/component/file.tsx';
-  const sampleDir = relativeProjectDir ? `"${relativeProjectDir}"` : '"project-directory-if-applicable"';
 
   return `You are a Senior System Analyst and Software Architect.
 Analyze the repository in the current working directory to plan the following task:
@@ -261,6 +280,10 @@ CRITICAL RULES:
  * @returns {string}
  */
 function buildWorkerPrompt({ contract, taskPlan, validatedTargetFile, revisionFeedback = null, options = {} }) {
+  if (options.scopedPrompt) {
+    return options.scopedPrompt;
+  }
+
   const originalRequest = contract?.originalRequest || taskPlan.taskDescription;
   const targetFiles = contract?.targetFiles?.length ? contract.targetFiles : [validatedTargetFile];
   const allowedMods = contract?.allowedModifications || targetFiles;
@@ -274,9 +297,19 @@ function buildWorkerPrompt({ contract, taskPlan, validatedTargetFile, revisionFe
     directoryNotice = `\nALLOWED PROJECT DIRECTORIES:\n${allowedDirs.map(d => `- ${d} (all files within this directory are authorized)`).join('\n')}\n`;
   }
 
+  let initializationNotice = '';
+  if (options.isNewWorkspace || options.hasNoFiles) {
+    initializationNotice = `
+WORKSPACE INITIALIZATION MANDATE:
+The target deliverables do NOT exist on disk yet.
+Directly CREATE the required target file(s) with their complete implementation using your file tools.
+Do NOT attempt to read, view, or check non-existent files before creating them.
+`;
+  }
+
   return `You are the Implementation Worker.
 Do not inspect, read, or mutate any external files or directories outside this project.
-
+${initializationNotice}
 ORIGINAL USER REQUEST:
 "${originalRequest}"
 

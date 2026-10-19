@@ -10,6 +10,20 @@ const { validateTargetPath, SecurityError } = require('./security');
 
 const CONTRACT_VERSION = '1.0';
 
+const ORCHESTRATION_GOVERNANCE_PATTERNS = [
+  /checkpoints?\.json/i,
+  /analyst[-_]verification.*\.json/i,
+  /qa[-_]review.*\.json/i,
+  /evidence[-_]manifest.*\.json/i,
+  /task[-_]plan.*\.json/i,
+  /task[-_]contract.*\.json/i
+];
+
+function isOrchestrationGovernanceFile(filePath) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  return ORCHESTRATION_GOVERNANCE_PATTERNS.some(p => p.test(filePath));
+}
+
 class TaskContractError extends Error {
   constructor(message, code = 'CONTRACT_INVALID') {
     super(`TASK CONTRACT VIOLATION: ${message}`);
@@ -104,10 +118,13 @@ function createTaskContract(params) {
     throw new TaskContractError('Field "workspaceRoot" is required.');
   }
 
-  // Normalize target files
-  const targetFilesList = Array.isArray(rawTargetFiles)
+  // Normalize target files and separate application deliverables from internal orchestration evidence
+  const rawList = Array.isArray(rawTargetFiles)
     ? rawTargetFiles
     : rawTargetFiles ? [rawTargetFiles] : [];
+
+  const appTargetFiles = rawList.filter(tf => !isOrchestrationGovernanceFile(tf));
+  const targetFilesList = appTargetFiles.length > 0 ? appTargetFiles : rawList;
 
   if (targetFilesList.length === 0) {
     throw new TaskContractError('Contract must define at least one target file in "targetFiles".');
@@ -243,5 +260,6 @@ module.exports = {
   createContractFromPlan,
   computeContractHash,
   TaskContractError,
-  CONTRACT_VERSION
+  CONTRACT_VERSION,
+  isOrchestrationGovernanceFile
 };
