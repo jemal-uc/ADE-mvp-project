@@ -15,7 +15,11 @@ const {
   getLatestTaskCheckpoint,
   getValidationRuns,
   getValidationPolicies,
-  insertValidationPolicy
+  insertValidationPolicy,
+  listTaskMilestones,
+  getTaskMilestone,
+  getTaskRecoveryPolicy,
+  upsertTaskRecoveryPolicy
 } = require('../../db');
 const { isTerminalState } = require('../../state-machine');
 const { getInterAgentEvents, eventBus } = require('../../events');
@@ -23,6 +27,7 @@ const { getArtifact, listTaskArtifacts } = require('../../artifacts');
 const { defaultResumeEligibilityEvaluator } = require('../../resume-evaluator');
 const { defaultResumeCoordinator } = require('../../resume-coordinator');
 const { previewPreflightRecovery, confirmPreflightRecovery } = require('../../recovery-coordinator');
+const { validateRecoveryPolicy, createDefaultRecoveryPolicy } = require('../../recovery/policy');
 const { defaultCompletionGateEvaluator } = require('../../completion-gate');
 const { resolveEffectiveValidationPolicy, EFFECTIVE_STRATEGIES } = require('../../validation/policy');
 const { defaultRevalidationCoordinator } = require('../../validation/revalidation-coordinator');
@@ -980,6 +985,191 @@ async function taskRoutes(fastify, options) {
       taskId: id,
       ...assessment
     };
+  });
+
+  // ---------------------------------------------------------------------------
+  // Phase 10.12: Milestones & Autonomous Recovery Endpoints
+  // ---------------------------------------------------------------------------
+
+  /**
+   * GET /api/tasks/:id/milestones
+   * Lists all milestone steps, dependencies, objectives, and verification states for a task.
+   */
+  fastify.get('/api/tasks/:id/milestones', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const milestones = listTaskMilestones(id);
+    return {
+      taskId: id,
+      activeMilestoneId: task.activeMilestoneId || null,
+      milestones,
+      totalCount: milestones.length,
+      passedCount: milestones.filter(m => m.status === 'PASSED').length
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/milestones/:milestoneId
+   * Retrieves single milestone details with execution and evidence telemetry.
+   */
+  fastify.get('/api/tasks/:id/milestones/:milestoneId', async (req, reply) => {
+    const { id, milestoneId } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const milestone = getTaskMilestone(milestoneId);
+    if (!milestone || milestone.taskId !== id) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Milestone "${milestoneId}" not found for task "${id}".`
+      });
+    }
+
+    return {
+      taskId: id,
+      milestone
+    };
+  });
+
+  /**
+   * GET /api/tasks/:id/recovery-policy
+   * Retrieves the autonomous recovery policy configured for the task.
+   */
+  fastify.get('/api/tasks/:id/recovery-policy', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    let policy = getTaskRecoveryPolicy(id);
+    if (!policy) {
+      policy = createDefaultRecoveryPolicy(id, false);
+      policy = upsertTaskRecoveryPolicy(policy);
+    }
+
+    return {
+      taskId: id,
+      policy,
+      autoRecoveryStatus: task.autoRecoveryStatus || 'IDLE',
+      recoveryAttemptsCount: task.recoveryAttemptsCount || 0
+    };
+  });
+
+  /**
+   * PUT /api/tasks/:id/recovery-policy
+   * Updates or explicitly authorizes the autonomous recovery policy for a task.
+   */
+  fastify.put('/api/tasks/:id/recovery-policy', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    let existingPolicy = getTaskRecoveryPolicy(id);
+    if (!existingPolicy) {
+      existingPolicy = createDefaultRecoveryPolicy(id, false);
+    }
+    const body = req.body || {};
+    const merged = { ...existingPolicy, ...body, taskId: id };
+    const validation = validateRecoveryPolicy(merged);
+    if (!validation.valid) {
+      return reply.code(400).send({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: `Invalid recovery policy: ${validation.errors.join('; ')}`,
+        errors: validation.errors
+      });
+    }
+
+    const updated = upsertTaskRecoveryPolicy(merged);
+
+    return {
+      success: true,
+      taskId: id,
+      policy: updated
+    };
+  });
+
+  /**
+   * POST /api/tasks/:id/recovery/pause
+   * Pauses autonomous recovery loops for a task.
+   */
+  fastify.post('/api/tasks/:id/recovery/pause', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const result = engine.recoveryCoordinator.pauseRecovery(id);
+    return result;
+  });
+
+  /**
+   * POST /api/tasks/:id/recovery/resume
+   * Resumes paused autonomous recovery for a task.
+   */
+  fastify.post('/api/tasks/:id/recovery/resume', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const result = engine.recoveryCoordinator.resumeRecovery(id);
+    return result;
+  });
+
+  /**
+   * POST /api/tasks/:id/recovery/cancel
+   * Cancels autonomous recovery for a task.
+   */
+  fastify.post('/api/tasks/:id/recovery/cancel', async (req, reply) => {
+    const { id } = req.params;
+    const task = getTask(id);
+    if (!task) {
+      return reply.code(404).send({
+        statusCode: 404,
+        error: 'Not Found',
+        message: `Task "${id}" not found.`
+      });
+    }
+
+    const result = engine.recoveryCoordinator.cancelRecovery(id);
+    return result;
   });
 }
 

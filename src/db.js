@@ -316,6 +316,48 @@ function getDb(dbPath = null) {
       FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS task_milestones (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      sequence_order INTEGER NOT NULL DEFAULT 1,
+      dependencies_json TEXT,
+      objective TEXT NOT NULL,
+      required_deliverables_json TEXT,
+      allowed_files_json TEXT,
+      acceptance_criteria_json TEXT,
+      execution_budget_json TEXT,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      checkpoint_id TEXT,
+      validation_evidence_json TEXT,
+      failure_reason TEXT,
+      started_at TEXT,
+      completed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS task_recovery_policies (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL UNIQUE,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      max_recovery_attempts INTEGER NOT NULL DEFAULT 3,
+      max_total_task_duration_ms INTEGER NOT NULL DEFAULT 3600000,
+      max_worker_duration_per_attempt_ms INTEGER NOT NULL DEFAULT 600000,
+      provider_retry_limits_json TEXT,
+      max_allowed_revisions INTEGER NOT NULL DEFAULT 2,
+      permitted_classifications_json TEXT,
+      workspace_auth_reference TEXT,
+      require_human_approval_on_scope_violation INTEGER NOT NULL DEFAULT 1,
+      require_human_approval_on_budget_exhaustion INTEGER NOT NULL DEFAULT 1,
+      user_authorized INTEGER NOT NULL DEFAULT 0,
+      approved_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
     CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON tasks(created_at);
     CREATE INDEX IF NOT EXISTS idx_events_task_id ON task_events(task_id);
@@ -336,6 +378,9 @@ function getDb(dbPath = null) {
     CREATE INDEX IF NOT EXISTS idx_validation_runs_task ON validation_runs(task_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_validation_policies_task ON validation_policies(task_id, version);
     CREATE INDEX IF NOT EXISTS idx_revalidation_tokens_task ON revalidation_confirmation_tokens(task_id);
+    CREATE INDEX IF NOT EXISTS idx_task_milestones_task ON task_milestones(task_id, sequence_order);
+    CREATE INDEX IF NOT EXISTS idx_task_milestones_status ON task_milestones(status);
+    CREATE INDEX IF NOT EXISTS idx_task_recovery_policies_task ON task_recovery_policies(task_id);
   `);
 
     // Safe schema migrations for existing SQLite databases (Phase 10.3 / 10.3.1 / 10.4 / 10.9.1 / 10.10)
@@ -486,8 +531,35 @@ function getDb(dbPath = null) {
     if (!taskCols.includes('validation_policy_id')) {
       db.exec("ALTER TABLE tasks ADD COLUMN validation_policy_id TEXT");
     }
+    if (!taskCols.includes('active_milestone_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN active_milestone_id TEXT");
+    }
+    if (!taskCols.includes('total_wall_clock_ms')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN total_wall_clock_ms INTEGER DEFAULT 0");
+    }
+    if (!taskCols.includes('total_worker_time_ms')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN total_worker_time_ms INTEGER DEFAULT 0");
+    }
+    if (!taskCols.includes('total_planning_time_ms')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN total_planning_time_ms INTEGER DEFAULT 0");
+    }
+    if (!taskCols.includes('total_validation_time_ms')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN total_validation_time_ms INTEGER DEFAULT 0");
+    }
+    if (!taskCols.includes('autonomous_recovery_policy_id')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN autonomous_recovery_policy_id TEXT");
+    }
+    if (!taskCols.includes('recovery_attempts_count')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN recovery_attempts_count INTEGER DEFAULT 0");
+    }
+    if (!taskCols.includes('auto_recovery_status')) {
+      db.exec("ALTER TABLE tasks ADD COLUMN auto_recovery_status TEXT DEFAULT 'IDLE'");
+    }
 
     const chkCols = db.prepare('PRAGMA table_info(task_checkpoints)').all().map(c => c.name);
+    if (!chkCols.includes('milestone_id')) {
+      db.exec("ALTER TABLE task_checkpoints ADD COLUMN milestone_id TEXT");
+    }
     if (!chkCols.includes('attempt_id')) {
       db.exec("ALTER TABLE task_checkpoints ADD COLUMN attempt_id TEXT");
     }
@@ -616,6 +688,52 @@ function getDb(dbPath = null) {
       CREATE INDEX IF NOT EXISTS idx_validation_runs_task ON validation_runs(task_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_validation_policies_task ON validation_policies(task_id, version);
       CREATE INDEX IF NOT EXISTS idx_revalidation_tokens_task ON revalidation_confirmation_tokens(task_id);
+
+      CREATE TABLE IF NOT EXISTS task_milestones (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        sequence_order INTEGER NOT NULL DEFAULT 1,
+        dependencies_json TEXT,
+        objective TEXT NOT NULL,
+        required_deliverables_json TEXT,
+        allowed_files_json TEXT,
+        acceptance_criteria_json TEXT,
+        execution_budget_json TEXT,
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        checkpoint_id TEXT,
+        validation_evidence_json TEXT,
+        failure_reason TEXT,
+        started_at TEXT,
+        completed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS task_recovery_policies (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL UNIQUE,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        max_recovery_attempts INTEGER NOT NULL DEFAULT 3,
+        max_total_task_duration_ms INTEGER NOT NULL DEFAULT 3600000,
+        max_worker_duration_per_attempt_ms INTEGER NOT NULL DEFAULT 600000,
+        provider_retry_limits_json TEXT,
+        max_allowed_revisions INTEGER NOT NULL DEFAULT 2,
+        permitted_classifications_json TEXT,
+        workspace_auth_reference TEXT,
+        require_human_approval_on_scope_violation INTEGER NOT NULL DEFAULT 1,
+        require_human_approval_on_budget_exhaustion INTEGER NOT NULL DEFAULT 1,
+        user_authorized INTEGER NOT NULL DEFAULT 0,
+        approved_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_task_milestones_task ON task_milestones(task_id, sequence_order);
+      CREATE INDEX IF NOT EXISTS idx_task_milestones_status ON task_milestones(status);
+      CREATE INDEX IF NOT EXISTS idx_task_recovery_policies_task ON task_recovery_policies(task_id);
     `);
 
     try {
@@ -804,9 +922,12 @@ function upsertTask(task, db = null) {
         contract_json, scope_json, revision_count, max_revisions, analyst_verification_json,
         project_intelligence_json, evidence_manifest_json, artifact_manifest_json, validation_summary_json,
         user_intent_json, project_roots_json, human_disposition, parent_task_id, continuation_id,
-        current_attempt_id, latest_checkpoint_id, resume_eligibility
+        current_attempt_id, latest_checkpoint_id, resume_eligibility,
+        verification_assessment_json, validation_policy_id,
+        active_milestone_id, total_wall_clock_ms, total_worker_time_ms, total_planning_time_ms, total_validation_time_ms,
+        autonomous_recovery_policy_id, recovery_attempts_count, auto_recovery_status
       ) VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       )
     `);
     insert.run(
@@ -842,7 +963,17 @@ function upsertTask(task, db = null) {
       task.continuationId ?? null,
       task.currentAttemptId ?? null,
       task.latestCheckpointId ?? null,
-      task.resumeEligibility ?? null
+      task.resumeEligibility ?? null,
+      task.verificationAssessment ? JSON.stringify(task.verificationAssessment) : null,
+      task.validationPolicyId ?? null,
+      task.activeMilestoneId ?? null,
+      task.totalWallClockMs ?? 0,
+      task.totalWorkerTimeMs ?? 0,
+      task.totalPlanningTimeMs ?? 0,
+      task.totalValidationTimeMs ?? 0,
+      task.autonomousRecoveryPolicyId ?? null,
+      task.recoveryAttemptsCount ?? 0,
+      task.autoRecoveryStatus ?? 'IDLE'
     );
   } else {
     const update = activeDb.prepare(`
@@ -876,7 +1007,15 @@ function upsertTask(task, db = null) {
         latest_checkpoint_id = COALESCE(?, latest_checkpoint_id),
         resume_eligibility = COALESCE(?, resume_eligibility),
         verification_assessment_json = COALESCE(?, verification_assessment_json),
-        validation_policy_id = COALESCE(?, validation_policy_id)
+        validation_policy_id = COALESCE(?, validation_policy_id),
+        active_milestone_id = COALESCE(?, active_milestone_id),
+        total_wall_clock_ms = COALESCE(?, total_wall_clock_ms),
+        total_worker_time_ms = COALESCE(?, total_worker_time_ms),
+        total_planning_time_ms = COALESCE(?, total_planning_time_ms),
+        total_validation_time_ms = COALESCE(?, total_validation_time_ms),
+        autonomous_recovery_policy_id = COALESCE(?, autonomous_recovery_policy_id),
+        recovery_attempts_count = COALESCE(?, recovery_attempts_count),
+        auto_recovery_status = COALESCE(?, auto_recovery_status)
       WHERE id = ?
     `);
     update.run(
@@ -910,6 +1049,14 @@ function upsertTask(task, db = null) {
       task.resumeEligibility !== undefined ? task.resumeEligibility : null,
       task.verificationAssessment ? JSON.stringify(task.verificationAssessment) : null,
       task.validationPolicyId !== undefined ? task.validationPolicyId : null,
+      task.activeMilestoneId !== undefined ? task.activeMilestoneId : null,
+      task.totalWallClockMs !== undefined ? task.totalWallClockMs : null,
+      task.totalWorkerTimeMs !== undefined ? task.totalWorkerTimeMs : null,
+      task.totalPlanningTimeMs !== undefined ? task.totalPlanningTimeMs : null,
+      task.totalValidationTimeMs !== undefined ? task.totalValidationTimeMs : null,
+      task.autonomousRecoveryPolicyId !== undefined ? task.autonomousRecoveryPolicyId : null,
+      task.recoveryAttemptsCount !== undefined ? task.recoveryAttemptsCount : null,
+      task.autoRecoveryStatus !== undefined ? task.autoRecoveryStatus : null,
       task.id
     );
   }
@@ -964,7 +1111,15 @@ function getTask(id, db = null) {
     latestCheckpointId: row.latest_checkpoint_id || null,
     resumeEligibility: row.resume_eligibility || null,
     verificationAssessment: row.verification_assessment_json ? JSON.parse(row.verification_assessment_json) : null,
-    validationPolicyId: row.validation_policy_id || null
+    validationPolicyId: row.validation_policy_id || null,
+    activeMilestoneId: row.active_milestone_id || null,
+    totalWallClockMs: row.total_wall_clock_ms ?? 0,
+    totalWorkerTimeMs: row.total_worker_time_ms ?? 0,
+    totalPlanningTimeMs: row.total_planning_time_ms ?? 0,
+    totalValidationTimeMs: row.total_validation_time_ms ?? 0,
+    autonomousRecoveryPolicyId: row.autonomous_recovery_policy_id || null,
+    recoveryAttemptsCount: row.recovery_attempts_count ?? 0,
+    autoRecoveryStatus: row.auto_recovery_status || 'IDLE'
   };
 }
 
@@ -2320,6 +2475,7 @@ function createTaskCheckpoint(params, db = null) {
     taskId,
     attemptId = null,
     executionId = null,
+    milestoneId = null,
     checkpointType = 'STAGE_BOUNDARY',
     stage = 'IMPLEMENTING',
     projectRoot,
@@ -2344,17 +2500,18 @@ function createTaskCheckpoint(params, db = null) {
   try {
     activeDb.prepare(`
       INSERT INTO task_checkpoints (
-        id, task_id, execution_id, attempt_id, checkpoint_type, stage,
+        id, task_id, execution_id, attempt_id, milestone_id, checkpoint_type, stage,
         project_root, workspace_root, intent_hash, contract_hash,
         workspace_snapshot_json, artifacts_json, last_milestone,
         pending_criteria_json, verified_output, resume_strategy,
         resume_eligibility, eligibility_reasons_json, evidence_reference, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       chkId,
       taskId,
       executionId || attemptId,
       attemptId,
+      milestoneId,
       checkpointType,
       stage,
       projectRoot,
@@ -2408,6 +2565,7 @@ function getTaskCheckpoint(taskId, checkpointOrExecutionId = null, db = null) {
     taskId: r.task_id,
     executionId: r.execution_id,
     attemptId: r.attempt_id || null,
+    milestoneId: r.milestone_id || null,
     checkpointType: r.checkpoint_type || 'STAGE_BOUNDARY',
     stage: r.stage || 'IMPLEMENTING',
     projectRoot: r.project_root,
@@ -2439,6 +2597,7 @@ function listTaskCheckpoints(taskId, db = null) {
     taskId: r.task_id,
     executionId: r.execution_id,
     attemptId: r.attempt_id || null,
+    milestoneId: r.milestone_id || null,
     checkpointType: r.checkpoint_type || 'STAGE_BOUNDARY',
     stage: r.stage || 'IMPLEMENTING',
     projectRoot: r.project_root,
@@ -2943,6 +3102,246 @@ function verifyAndConsumeRevalidationToken(arg1, arg2, db = null) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Phase 10.12: Task Milestones & Autonomous Recovery Policies
+// ---------------------------------------------------------------------------
+
+function createTaskMilestone(m, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const id = m.id || `MS-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  activeDb.prepare(`
+    INSERT INTO task_milestones (
+      id, task_id, sequence_order, dependencies_json, objective,
+      required_deliverables_json, allowed_files_json, acceptance_criteria_json,
+      execution_budget_json, attempt_count, status, checkpoint_id,
+      validation_evidence_json, failure_reason, started_at, completed_at,
+      created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    m.taskId,
+    m.sequenceOrder ?? 1,
+    JSON.stringify(m.dependencies || []),
+    m.objective || '',
+    JSON.stringify(m.requiredDeliverables || []),
+    JSON.stringify(m.allowedFiles || []),
+    JSON.stringify(m.acceptanceCriteria || []),
+    JSON.stringify(m.executionBudget || {}),
+    m.attemptCount ?? 0,
+    m.status || 'PENDING',
+    m.checkpointId || null,
+    m.validationEvidence ? JSON.stringify(m.validationEvidence) : null,
+    m.failureReason || null,
+    m.startedAt || null,
+    m.completedAt || null,
+    now,
+    now
+  );
+
+  return getTaskMilestone(id, activeDb);
+}
+
+function updateTaskMilestone(id, updates, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+
+  activeDb.prepare(`
+    UPDATE task_milestones SET
+      sequence_order = COALESCE(?, sequence_order),
+      dependencies_json = COALESCE(?, dependencies_json),
+      objective = COALESCE(?, objective),
+      required_deliverables_json = COALESCE(?, required_deliverables_json),
+      allowed_files_json = COALESCE(?, allowed_files_json),
+      acceptance_criteria_json = COALESCE(?, acceptance_criteria_json),
+      execution_budget_json = COALESCE(?, execution_budget_json),
+      attempt_count = COALESCE(?, attempt_count),
+      status = COALESCE(?, status),
+      checkpoint_id = COALESCE(?, checkpoint_id),
+      validation_evidence_json = COALESCE(?, validation_evidence_json),
+      failure_reason = COALESCE(?, failure_reason),
+      started_at = COALESCE(?, started_at),
+      completed_at = COALESCE(?, completed_at),
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    updates.sequenceOrder !== undefined ? updates.sequenceOrder : null,
+    updates.dependencies ? JSON.stringify(updates.dependencies) : null,
+    updates.objective !== undefined ? updates.objective : null,
+    updates.requiredDeliverables ? JSON.stringify(updates.requiredDeliverables) : null,
+    updates.allowedFiles ? JSON.stringify(updates.allowedFiles) : null,
+    updates.acceptanceCriteria ? JSON.stringify(updates.acceptanceCriteria) : null,
+    updates.executionBudget ? JSON.stringify(updates.executionBudget) : null,
+    updates.attemptCount !== undefined ? updates.attemptCount : null,
+    updates.status || null,
+    updates.checkpointId !== undefined ? updates.checkpointId : null,
+    updates.validationEvidence ? JSON.stringify(updates.validationEvidence) : null,
+    updates.failureReason !== undefined ? updates.failureReason : null,
+    updates.startedAt !== undefined ? updates.startedAt : null,
+    updates.completedAt !== undefined ? updates.completedAt : null,
+    now,
+    id
+  );
+
+  return getTaskMilestone(id, activeDb);
+}
+
+function getTaskMilestone(id, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM task_milestones WHERE id = ?').get(id);
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    sequenceOrder: row.sequence_order,
+    dependencies: row.dependencies_json ? JSON.parse(row.dependencies_json) : [],
+    objective: row.objective,
+    requiredDeliverables: row.required_deliverables_json ? JSON.parse(row.required_deliverables_json) : [],
+    allowedFiles: row.allowed_files_json ? JSON.parse(row.allowed_files_json) : [],
+    acceptanceCriteria: row.acceptance_criteria_json ? JSON.parse(row.acceptance_criteria_json) : [],
+    executionBudget: row.execution_budget_json ? JSON.parse(row.execution_budget_json) : {},
+    attemptCount: row.attempt_count,
+    status: row.status,
+    checkpointId: row.checkpoint_id,
+    validationEvidence: row.validation_evidence_json ? JSON.parse(row.validation_evidence_json) : null,
+    failureReason: row.failure_reason,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+function listTaskMilestones(taskId, db = null) {
+  const activeDb = db || getDb();
+  const rows = activeDb.prepare('SELECT * FROM task_milestones WHERE task_id = ? ORDER BY sequence_order ASC, created_at ASC').all(taskId);
+  return rows.map(row => ({
+    id: row.id,
+    taskId: row.task_id,
+    sequenceOrder: row.sequence_order,
+    dependencies: row.dependencies_json ? JSON.parse(row.dependencies_json) : [],
+    objective: row.objective,
+    requiredDeliverables: row.required_deliverables_json ? JSON.parse(row.required_deliverables_json) : [],
+    allowedFiles: row.allowed_files_json ? JSON.parse(row.allowed_files_json) : [],
+    acceptanceCriteria: row.acceptance_criteria_json ? JSON.parse(row.acceptance_criteria_json) : [],
+    executionBudget: row.execution_budget_json ? JSON.parse(row.execution_budget_json) : {},
+    attemptCount: row.attempt_count,
+    status: row.status,
+    checkpointId: row.checkpoint_id,
+    validationEvidence: row.validation_evidence_json ? JSON.parse(row.validation_evidence_json) : null,
+    failureReason: row.failure_reason,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+}
+
+function deleteTaskMilestones(taskId, db = null) {
+  const activeDb = db || getDb();
+  return activeDb.prepare('DELETE FROM task_milestones WHERE task_id = ?').run(taskId);
+}
+
+function upsertTaskRecoveryPolicy(policy, db = null) {
+  const activeDb = db || getDb();
+  const now = new Date().toISOString();
+  const id = policy.id || `POL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  const existing = activeDb.prepare('SELECT id FROM task_recovery_policies WHERE task_id = ?').get(policy.taskId);
+  if (!existing) {
+    activeDb.prepare(`
+      INSERT INTO task_recovery_policies (
+        id, task_id, enabled, max_recovery_attempts, max_total_task_duration_ms,
+        max_worker_duration_per_attempt_ms, provider_retry_limits_json,
+        max_allowed_revisions, permitted_classifications_json,
+        workspace_auth_reference, require_human_approval_on_scope_violation,
+        require_human_approval_on_budget_exhaustion, user_authorized,
+        approved_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      policy.taskId,
+      policy.enabled ? 1 : 0,
+      policy.maxRecoveryAttempts ?? 3,
+      policy.maxTotalTaskDurationMs ?? 3600000,
+      policy.maxWorkerDurationPerAttemptMs ?? 600000,
+      JSON.stringify(policy.providerRetryLimits || {}),
+      policy.maxAllowedRevisions ?? 2,
+      JSON.stringify(policy.permittedClassifications || []),
+      policy.workspaceAuthReference || null,
+      policy.requireHumanApprovalOnScopeViolation !== undefined ? (policy.requireHumanApprovalOnScopeViolation ? 1 : 0) : 1,
+      policy.requireHumanApprovalOnBudgetExhaustion !== undefined ? (policy.requireHumanApprovalOnBudgetExhaustion ? 1 : 0) : 1,
+      policy.userAuthorized ? 1 : 0,
+      policy.approvedAt || (policy.userAuthorized ? now : null),
+      now,
+      now
+    );
+    activeDb.prepare('UPDATE tasks SET autonomous_recovery_policy_id = ? WHERE id = ?').run(id, policy.taskId);
+    return getTaskRecoveryPolicy(policy.taskId, activeDb);
+  } else {
+    activeDb.prepare(`
+      UPDATE task_recovery_policies SET
+        enabled = COALESCE(?, enabled),
+        max_recovery_attempts = COALESCE(?, max_recovery_attempts),
+        max_total_task_duration_ms = COALESCE(?, max_total_task_duration_ms),
+        max_worker_duration_per_attempt_ms = COALESCE(?, max_worker_duration_per_attempt_ms),
+        provider_retry_limits_json = COALESCE(?, provider_retry_limits_json),
+        max_allowed_revisions = COALESCE(?, max_allowed_revisions),
+        permitted_classifications_json = COALESCE(?, permitted_classifications_json),
+        workspace_auth_reference = COALESCE(?, workspace_auth_reference),
+        require_human_approval_on_scope_violation = COALESCE(?, require_human_approval_on_scope_violation),
+        require_human_approval_on_budget_exhaustion = COALESCE(?, require_human_approval_on_budget_exhaustion),
+        user_authorized = COALESCE(?, user_authorized),
+        approved_at = COALESCE(?, approved_at),
+        updated_at = ?
+      WHERE task_id = ?
+    `).run(
+      policy.enabled !== undefined ? (policy.enabled ? 1 : 0) : null,
+      policy.maxRecoveryAttempts !== undefined ? policy.maxRecoveryAttempts : null,
+      policy.maxTotalTaskDurationMs !== undefined ? policy.maxTotalTaskDurationMs : null,
+      policy.maxWorkerDurationPerAttemptMs !== undefined ? policy.maxWorkerDurationPerAttemptMs : null,
+      policy.providerRetryLimits ? JSON.stringify(policy.providerRetryLimits) : null,
+      policy.maxAllowedRevisions !== undefined ? policy.maxAllowedRevisions : null,
+      policy.permittedClassifications ? JSON.stringify(policy.permittedClassifications) : null,
+      policy.workspaceAuthReference !== undefined ? policy.workspaceAuthReference : null,
+      policy.requireHumanApprovalOnScopeViolation !== undefined ? (policy.requireHumanApprovalOnScopeViolation ? 1 : 0) : null,
+      policy.requireHumanApprovalOnBudgetExhaustion !== undefined ? (policy.requireHumanApprovalOnBudgetExhaustion ? 1 : 0) : null,
+      policy.userAuthorized !== undefined ? (policy.userAuthorized ? 1 : 0) : null,
+      policy.approvedAt !== undefined ? policy.approvedAt : (policy.userAuthorized ? now : null),
+      now,
+      policy.taskId
+    );
+    return getTaskRecoveryPolicy(policy.taskId, activeDb);
+  }
+}
+
+function getTaskRecoveryPolicy(taskId, db = null) {
+  const activeDb = db || getDb();
+  const row = activeDb.prepare('SELECT * FROM task_recovery_policies WHERE task_id = ?').get(taskId);
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    enabled: Boolean(row.enabled),
+    maxRecoveryAttempts: row.max_recovery_attempts,
+    maxTotalTaskDurationMs: row.max_total_task_duration_ms,
+    maxWorkerDurationPerAttemptMs: row.max_worker_duration_per_attempt_ms,
+    providerRetryLimits: row.provider_retry_limits_json ? JSON.parse(row.provider_retry_limits_json) : {},
+    maxAllowedRevisions: row.max_allowed_revisions,
+    permittedClassifications: row.permitted_classifications_json ? JSON.parse(row.permitted_classifications_json) : [],
+    workspaceAuthReference: row.workspace_auth_reference,
+    requireHumanApprovalOnScopeViolation: Boolean(row.require_human_approval_on_scope_violation),
+    requireHumanApprovalOnBudgetExhaustion: Boolean(row.require_human_approval_on_budget_exhaustion),
+    userAuthorized: Boolean(row.user_authorized),
+    approvedAt: row.approved_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
 module.exports = {
   getDb,
   recoverInterruptedTasks,
@@ -3021,6 +3420,14 @@ module.exports = {
   getValidationPolicies,
   getLatestValidationPolicy,
   createRevalidationConfirmationToken,
-  verifyAndConsumeRevalidationToken
+  verifyAndConsumeRevalidationToken,
+  // Phase 10.12: Task Milestones & Autonomous Recovery Policies
+  createTaskMilestone,
+  updateTaskMilestone,
+  getTaskMilestone,
+  listTaskMilestones,
+  deleteTaskMilestones,
+  upsertTaskRecoveryPolicy,
+  getTaskRecoveryPolicy
 };
 

@@ -181,6 +181,54 @@ export interface TaskRecord {
   } | null;
   validationPolicy?: any;
   latestValidationRun?: any;
+  activeMilestoneId?: string | null;
+  totalWallClockMs?: number;
+  totalWorkerTimeMs?: number;
+  totalPlanningTimeMs?: number;
+  totalValidationTimeMs?: number;
+  autonomousRecoveryPolicyId?: string | null;
+  recoveryAttemptsCount?: number;
+  autoRecoveryStatus?: string;
+}
+
+export interface TaskMilestone {
+  id: string;
+  taskId: string;
+  sequenceOrder: number;
+  dependencies: string[];
+  objective: string;
+  requiredDeliverables: string[];
+  allowedFiles: string[];
+  acceptanceCriteria: string[];
+  executionBudget: Record<string, any>;
+  attemptCount: number;
+  status: 'PENDING' | 'READY' | 'RUNNING' | 'VERIFYING' | 'PASSED' | 'FAILED' | 'BLOCKED' | 'SKIPPED';
+  checkpointId?: string | null;
+  validationEvidence?: any;
+  failureReason?: string | null;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskRecoveryPolicy {
+  id: string;
+  taskId: string;
+  enabled: boolean;
+  maxRecoveryAttempts: number;
+  maxTotalTaskDurationMs: number;
+  maxWorkerDurationPerAttemptMs: number;
+  providerRetryLimits: Record<string, number>;
+  maxAllowedRevisions: number;
+  permittedClassifications: string[];
+  workspaceAuthReference?: string | null;
+  requireHumanApprovalOnScopeViolation: boolean;
+  requireHumanApprovalOnBudgetExhaustion: boolean;
+  userAuthorized: boolean;
+  approvedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AgentInfo {
@@ -1773,6 +1821,90 @@ export async function fetchVerificationAssessment(taskId: string): Promise<any> 
   if (!res.ok) throw new Error(`Failed to fetch verification assessment: ${res.statusText}`);
   return res.json();
 }
+
+// ---------------------------------------------------------------------------
+// Phase 10.12: Task Milestones & Autonomous Recovery Client APIs
+// ---------------------------------------------------------------------------
+
+export async function getTaskMilestones(taskId: string): Promise<{
+  taskId: string;
+  activeMilestoneId: string | null;
+  milestones: TaskMilestone[];
+  totalCount: number;
+  passedCount: number;
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/milestones`);
+  if (!res.ok) throw new Error(`Failed to fetch task milestones: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getTaskMilestone(taskId: string, milestoneId: string): Promise<{
+  taskId: string;
+  milestone: TaskMilestone;
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/milestones/${encodeURIComponent(milestoneId)}`);
+  if (!res.ok) throw new Error(`Failed to fetch task milestone: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getTaskRecoveryPolicy(taskId: string): Promise<{
+  taskId: string;
+  policy: TaskRecoveryPolicy;
+  autoRecoveryStatus: string;
+  recoveryAttemptsCount: number;
+}> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery-policy`);
+  if (!res.ok) throw new Error(`Failed to fetch task recovery policy: ${res.statusText}`);
+  return res.json();
+}
+
+export async function updateTaskRecoveryPolicy(
+  taskId: string,
+  policyUpdates: Partial<TaskRecoveryPolicy>
+): Promise<{ success: boolean; taskId: string; policy: TaskRecoveryPolicy }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery-policy`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(policyUpdates)
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Failed to update recovery policy: ${res.statusText}`);
+  }
+  return res.json();
+}
+
+export async function pauseTaskRecovery(taskId: string): Promise<{ success: boolean; taskId: string; autoRecoveryStatus: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery/pause`, {
+    method: 'POST',
+    headers
+  });
+  if (!res.ok) throw new Error(`Failed to pause task recovery: ${res.statusText}`);
+  return res.json();
+}
+
+export async function resumeTaskRecovery(taskId: string): Promise<{ success: boolean; taskId: string; autoRecoveryStatus: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery/resume`, {
+    method: 'POST',
+    headers
+  });
+  if (!res.ok) throw new Error(`Failed to resume task recovery: ${res.statusText}`);
+  return res.json();
+}
+
+export async function cancelTaskRecovery(taskId: string): Promise<{ success: boolean; taskId: string; autoRecoveryStatus: string }> {
+  const headers = await getHeaders();
+  const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/recovery/cancel`, {
+    method: 'POST',
+    headers
+  });
+  if (!res.ok) throw new Error(`Failed to cancel task recovery: ${res.statusText}`);
+  return res.json();
+}
+
 
 
 

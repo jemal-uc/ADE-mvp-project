@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const db = require('./db');
 const { VALIDATION_CLASSIFICATIONS } = require('./validation/result-model');
 
 const COMPLETION_GATE_STATUS = {
@@ -50,6 +51,26 @@ class CompletionGateEvaluator {
 
     const workspaceRoot = task?.workspace || contract?.workspaceRoot || process.cwd();
     const targetFiles = contract?.targetFiles || params.deliverableFiles || [];
+
+    // Milestone verification check (Phase 10.12)
+    let milestones = params.milestones;
+    if (!milestones && task?.id) {
+      try {
+        milestones = db.listTaskMilestones(task.id);
+      } catch {
+        milestones = [];
+      }
+    }
+    milestones = Array.isArray(milestones) ? milestones : [];
+
+    let allMilestonesPassed = true;
+    if (milestones.length > 0) {
+      const pendingOrFailed = milestones.filter(m => m.status !== 'PASSED' && m.status !== 'SKIPPED');
+      if (pendingOrFailed.length > 0) {
+        allMilestonesPassed = false;
+        blockers.push(`Mandatory milestone(s) not passed: ${pendingOrFailed.map(m => `"${m.objective}" [${m.status}]`).join(', ')}`);
+      }
+    }
 
     // 1. Deliverables existence check
     let missingDeliverables = [];
@@ -151,8 +172,10 @@ class CompletionGateEvaluator {
       }
     } else if (!isQaApproved || !isAnalystAligned) {
       gateStatus = COMPLETION_GATE_STATUS.REVIEW_REQUIRED;
-    } else if (hasImplementation && isScopeValid && validationPassed && isAnalystAligned && isQaApproved) {
+    } else if (hasImplementation && isScopeValid && validationPassed && isAnalystAligned && isQaApproved && allMilestonesPassed) {
       gateStatus = COMPLETION_GATE_STATUS.TECHNICALLY_VERIFIED;
+    } else if (!allMilestonesPassed) {
+      gateStatus = COMPLETION_GATE_STATUS.REVIEW_REQUIRED;
     }
 
     const isTechnicallyVerified = gateStatus === COMPLETION_GATE_STATUS.TECHNICALLY_VERIFIED;
@@ -228,6 +251,12 @@ class CompletionGateEvaluator {
         qa: {
           approved: isQaApproved,
           verdict: qaReview?.qaVerdict || null
+        },
+        milestones: {
+          total: milestones.length,
+          passed: milestones.filter(m => m.status === 'PASSED').length,
+          allPassed: allMilestonesPassed,
+          items: milestones.map(m => ({ id: m.id, objective: m.objective, status: m.status }))
         }
       }
     };

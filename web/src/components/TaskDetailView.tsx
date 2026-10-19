@@ -33,6 +33,7 @@ import {
 import { InterAgentConversationView } from './InterAgentConversationView';
 import { ExecutionStatusPanel } from './ExecutionStatusPanel';
 import { HumanReviewPanel } from './HumanReviewPanel';
+import { MilestoneExecutionView } from './MilestoneExecutionView';
 
 interface TaskDetailViewProps {
   taskId: string;
@@ -49,7 +50,7 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
   const [continuations, setContinuations] = useState<any[]>([]);
   const [attempts, setAttempts] = useState<ExecutionAttemptRecord[]>([]);
   const [checkpoints, setCheckpoints] = useState<TaskCheckpointRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw' | 'evidence' | 'intel' | 'artifacts' | 'attempts'>('feed');
+  const [activeTab, setActiveTab] = useState<'stream' | 'feed' | 'plan' | 'diff' | 'verification' | 'tests' | 'review' | 'raw' | 'evidence' | 'intel' | 'artifacts' | 'attempts' | 'milestones'>('feed');
   const [cancelling, setCancelling] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [resumeLoading, setResumeLoading] = useState(false);
@@ -1067,6 +1068,17 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
           Attempts & Checkpoints ({attempts.length || 1})
         </button>
         <button
+          className={`btn ${activeTab === 'milestones' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveTab('milestones')}
+          style={{
+            fontWeight: 700,
+            boxShadow: activeTab === 'milestones' ? '0 0 10px rgba(99, 102, 241, 0.4)' : undefined,
+            borderColor: activeTab === 'milestones' ? '#6366f1' : undefined
+          }}
+        >
+          🎯 Milestones & Auto-Recovery
+        </button>
+        <button
           className={`btn ${activeTab === 'raw' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setActiveTab('raw')}
         >
@@ -1075,6 +1087,15 @@ export const TaskDetailView: React.FC<TaskDetailViewProps> = ({ taskId, onBack, 
       </div>
 
       {/* Tab Panels */}
+      {activeTab === 'milestones' && (
+        <MilestoneExecutionView
+          taskId={taskId}
+          onRefresh={() => {
+            fetchTaskDetail(taskId).then((res) => setTask(res.task)).catch(() => {});
+          }}
+        />
+      )}
+
       {activeTab === 'stream' && (
         <div className="card">
           <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between' }}>

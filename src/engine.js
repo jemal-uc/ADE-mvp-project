@@ -59,6 +59,8 @@ const { defaultResumeCoordinator } = require('./resume-coordinator');
 const { defaultCompletionGateEvaluator } = require('./completion-gate');
 const { createValidationResult } = require('./validation/result-model');
 const { insertValidationRun } = require('./db');
+const MilestoneCoordinator = require('./milestones/coordinator');
+const AutonomousRecoveryCoordinator = require('./recovery/autonomous-coordinator');
 
 class ProviderPreflightError extends Error {
   constructor(message, providerId, code, details) {
@@ -98,6 +100,11 @@ class OrchestrationEngine extends EventEmitter {
     this.activeExecutions = new Map(); // taskId -> { activePid, cancelToken, startTime }
     this.resumeCoordinator = defaultResumeCoordinator;
     this.resumeCoordinator.setEngine(this);
+    this.milestoneCoordinator = MilestoneCoordinator;
+    this.recoveryCoordinator = new AutonomousRecoveryCoordinator({
+      resumeCoordinator: this.resumeCoordinator,
+      engine: this
+    });
   }
 
   _finishExecution(taskId, projectRoot) {
@@ -782,6 +789,7 @@ class OrchestrationEngine extends EventEmitter {
       let lastScope = null;
       let lastDiff = '';
       let lastTestEvidence = null;
+      let lastEvidenceManifest = null;
       let terminalReason = null;
       let activeContract = contract;
 
@@ -1399,6 +1407,7 @@ class OrchestrationEngine extends EventEmitter {
         });
 
         const validationSummary = evidenceManifest.summarize();
+        lastEvidenceManifest = evidenceManifest;
 
         try {
           let classification = 'FAILED';
@@ -1770,7 +1779,7 @@ class OrchestrationEngine extends EventEmitter {
         testResults: lastTestEvidence,
         analystVerification: lastVerification,
         qaReview: lastReview,
-        evidenceManifest: evidenceManifest?.toJSON(),
+        evidenceManifest: lastEvidenceManifest?.toJSON() || getTask(taskId)?.evidenceManifest,
         scope: lastScope
       });
 
