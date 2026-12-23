@@ -11,6 +11,7 @@ import {
 } from '../agentDisplay.js';
 import { getAgentNumbers } from '../agentNumbers.js';
 import type { SubagentCharacter } from '../hooks/useExtensionMessages.js';
+import { getDepartmentColor } from '../identity.js';
 import type { OfficeState } from '../office/engine/officeState.js';
 import type { ToolActivity } from '../office/types.js';
 import { Button } from './ui/Button.js';
@@ -32,6 +33,10 @@ interface RosterItem {
   number: string;
   label: string;
   provider: string;
+  role?: string;
+  department?: string;
+  departmentColor: string;
+  profileLabel?: string;
   activity: string;
   tone: 'active' | 'waiting' | 'approval';
   isSubagent: boolean;
@@ -62,11 +67,16 @@ export function AgentRoster({
     const tools = agentTools[id] ?? [];
     const approval = hasPermissionWait(tools);
     const status = agentStatuses[id] ?? (ch?.isActive ? 'active' : 'waiting');
+    const dept = ch?.department || 'Software Engineering';
     return {
       id,
       number: numbers.get(id) ?? id.toString(),
       label: getAgentDisplayName(officeState, id, aliases),
       provider: getProviderName(ch),
+      role: ch?.role,
+      department: dept,
+      departmentColor: getDepartmentColor(dept),
+      profileLabel: ch?.profileLabel,
       activity: getAgentActivity(tools, ch, agentStatuses[id]),
       tone: approval ? 'approval' : status === 'waiting' ? 'waiting' : 'active',
       isSubagent: false,
@@ -76,14 +86,20 @@ export function AgentRoster({
   for (const sub of subagentCharacters) {
     const ch = officeState.characters.get(sub.id);
     const tools = subagentTools[sub.parentAgentId]?.[sub.parentToolId] ?? [];
-    const provider = getProviderName(officeState.characters.get(sub.parentAgentId));
+    const parentCh = officeState.characters.get(sub.parentAgentId);
+    const provider = getProviderName(parentCh);
     const active = [...tools].reverse().find((tool) => !tool.done);
     const approval = hasPermissionWait(tools);
+    const dept = parentCh?.department || 'Software Engineering';
     items.push({
       id: sub.id,
       number: numbers.get(sub.id) ?? sub.id.toString(),
       label: getSubagentDisplayName(officeState, sub.id, aliases, subagentCharacters),
       provider,
+      role: 'Subagent Worker',
+      department: dept,
+      departmentColor: getDepartmentColor(dept),
+      profileLabel: parentCh?.profileLabel,
       activity: approval
         ? 'Needs approval'
         : active
@@ -95,15 +111,18 @@ export function AgentRoster({
   }
 
   return (
-    <aside className="absolute top-68 right-8 z-20 w-246 max-w-[calc(100vw_-_20px)] pixel-panel overflow-hidden">
+    <aside className="absolute top-68 right-8 z-20 w-264 max-w-[calc(100vw_-_20px)] pixel-panel overflow-hidden">
       <div className="flex items-center justify-between gap-4 px-6 py-4 border-b-2 border-border">
-        <div className="text-sm leading-none">Roster</div>
+        <div className="text-sm leading-none flex items-center gap-2">
+          <span>AI Team Roster</span>
+          <span className="text-2xs text-text-muted">({items.length})</span>
+        </div>
         <Button variant="ghost" size="icon" onClick={() => setCollapsed((value) => !value)}>
           {collapsed ? '+' : '-'}
         </Button>
       </div>
       {!collapsed && (
-        <div className="max-h-[34vh] overflow-y-auto p-4 flex flex-col gap-3">
+        <div className="max-h-[36vh] overflow-y-auto p-4 flex flex-col gap-3">
           {items.length === 0 ? (
             <div className="text-2xs text-text-muted px-4 py-6">No agents detected.</div>
           ) : (
@@ -111,24 +130,39 @@ export function AgentRoster({
               <button
                 key={item.id}
                 onClick={() => onSelectAgent(item.id)}
-                className={`bg-bg-dark border-2 text-left px-4 py-3 flex items-center gap-4 cursor-pointer hover:bg-btn-hover ${
+                className={`bg-bg-dark border-2 text-left px-4 py-3 flex items-center gap-3 cursor-pointer hover:bg-btn-hover transition-colors ${
                   selectedAgentId === item.id ? 'border-accent' : 'border-border'
                 }`}
-                title={item.label}
+                style={{ borderLeftColor: item.departmentColor, borderLeftWidth: '4px' }}
+                title={`${item.label} (${item.department} · ${item.role || item.provider})`}
               >
                 <span className="shrink-0 w-20 h-20 flex items-center justify-center bg-bg border-2 border-border text-2xs leading-none">
                   {item.number}
                 </span>
                 <span className={`shrink-0 w-5 h-5 rounded-full ${toneClass(item.tone)}`} />
-                <span className="min-w-0 flex flex-col gap-1">
-                  <span
-                    className="text-2xs leading-none truncate"
-                    style={{ fontStyle: item.isSubagent ? 'italic' : undefined }}
-                  >
-                    {item.label}
+                <span className="min-w-0 flex flex-col gap-1 flex-1">
+                  <span className="flex items-center gap-2 truncate">
+                    <span
+                      className="text-2xs leading-none truncate font-bold"
+                      style={{ fontStyle: item.isSubagent ? 'italic' : undefined }}
+                    >
+                      {item.label}
+                    </span>
+                    {item.profileLabel && (
+                      <span className="shrink-0 px-1 py-0.5 rounded text-[9px] bg-bg border border-border text-accent leading-none">
+                        {item.profileLabel}
+                      </span>
+                    )}
                   </span>
-                  <span className="text-2xs text-text-muted leading-none truncate">
-                    {item.provider} · {item.activity}
+                  <span className="text-[10px] text-text-muted leading-tight truncate">
+                    <span style={{ color: item.departmentColor }} className="font-semibold">
+                      {item.department}
+                    </span>
+                    {' · '}
+                    {item.role || item.provider}
+                  </span>
+                  <span className="text-[10px] text-text-muted leading-none truncate opacity-80">
+                    {item.activity}
                   </span>
                 </span>
               </button>

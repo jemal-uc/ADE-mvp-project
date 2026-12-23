@@ -7,12 +7,16 @@ import { AgentRoster } from './components/AgentRoster.js';
 import { ApprovalInbox } from './components/ApprovalInbox.js';
 import { BottomToolbar } from './components/BottomToolbar.js';
 import { ChangelogModal } from './components/ChangelogModal.js';
+import { CollaborationCenter } from './components/CollaborationCenter.js';
 import { DebugView } from './components/DebugView.js';
 import { EditActionBar } from './components/EditActionBar.js';
 import { EventTimeline } from './components/EventTimeline.js';
+import { HistoricalIntelligenceCenter } from './components/HistoricalIntelligenceCenter.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
+import { RuntimeManagerModal } from './components/RuntimeManagerModal.js';
 import { ServicePanel } from './components/ServicePanel.js';
 import { SettingsModal } from './components/SettingsModal.js';
+import { TaskCommandCenter } from './components/TaskCommandCenter.js';
 import { Tooltip } from './components/Tooltip.js';
 import { Modal } from './components/ui/Modal.js';
 import { VersionIndicator } from './components/VersionIndicator.js';
@@ -151,6 +155,13 @@ function App() {
     hooksEnabled,
     setHooksEnabled,
     hooksInfoShown,
+    tasks,
+    approvals,
+    messages,
+    handoffs,
+    memories,
+    reviews,
+    collaborationGraph,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
 
   // Show migration notice once layout reset is detected
@@ -160,6 +171,10 @@ function App() {
   const [isChangelogOpen, setIsChangelogOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isServicePanelOpen, setIsServicePanelOpen] = useState(false);
+  const [isMissionsOpen, setIsMissionsOpen] = useState(false);
+  const [isCollaborationOpen, setIsCollaborationOpen] = useState(false);
+  const [isIntelligenceOpen, setIsIntelligenceOpen] = useState(false);
+  const [isRuntimesOpen, setIsRuntimesOpen] = useState(false);
   const [isHooksInfoOpen, setIsHooksInfoOpen] = useState(false);
   const [hooksTooltipDismissed, setHooksTooltipDismissed] = useState(false);
   const [isDebugMode, setIsDebugMode] = useState(false);
@@ -288,6 +303,49 @@ function App() {
     os.setAgentAlias(agentId, normalized || undefined);
   }, []);
 
+  const handleSaveIdentity = useCallback(
+    (
+      instanceId: string,
+      updates: {
+        agentName?: string;
+        role?: string;
+        department?: string;
+        profileLabel?: string;
+      },
+    ) => {
+      vscode.postMessage({
+        type: 'updateAgentIdentity',
+        instanceId,
+        updates,
+      });
+      const os = getOfficeState();
+      for (const [id, ch] of os.characters.entries()) {
+        if (ch.instanceId === instanceId) {
+          if (updates.agentName) {
+            handleAgentAliasChange(id, updates.agentName);
+          }
+          if (updates.role) ch.role = updates.role;
+          if (updates.department) ch.department = updates.department;
+          if (updates.profileLabel !== undefined) ch.profileLabel = updates.profileLabel;
+          break;
+        }
+      }
+    },
+    [handleAgentAliasChange],
+  );
+
+  const handleDecideApproval = useCallback(
+    (approvalId: string, decision: 'approved' | 'rejected' | 'deferred') => {
+      vscode.postMessage({
+        type: 'decideApproval',
+        approvalId,
+        decision,
+        decidedBy: 'user',
+      });
+    },
+    [],
+  );
+
   const handleFitToPage = useCallback(() => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -382,6 +440,8 @@ function App() {
             subagentCharacters={subagentCharacters}
             aliases={agentAliases}
             onSelectAgent={handleSelectAgent}
+            taskApprovals={approvals}
+            onDecideApproval={handleDecideApproval}
           />
 
           <AgentRoster
@@ -466,6 +526,7 @@ function App() {
             aliases={agentAliases}
             events={selectedOfficeAgent === null ? [] : getHistoryForAgent(selectedOfficeAgent)}
             onAliasChange={handleAgentAliasChange}
+            onSaveIdentity={handleSaveIdentity}
             onClose={() => {
               officeState.selectedAgentId = null;
               officeState.cameraFollowId = null;
@@ -552,10 +613,50 @@ function App() {
         isSettingsOpen={isSettingsOpen}
         onToggleSettings={() => setIsSettingsOpen((v) => !v)}
         onOpenService={() => setIsServicePanelOpen(true)}
+        isMissionsOpen={isMissionsOpen}
+        onToggleMissions={() => setIsMissionsOpen((v) => !v)}
+        taskCount={tasks.length}
+        isCollaborationOpen={isCollaborationOpen}
+        onToggleCollaboration={() => setIsCollaborationOpen((v) => !v)}
+        messageCount={messages.length}
+        isIntelligenceOpen={isIntelligenceOpen}
+        onToggleIntelligence={() => setIsIntelligenceOpen((v) => !v)}
+        isRuntimesOpen={isRuntimesOpen}
+        onToggleRuntimes={() => setIsRuntimesOpen((v) => !v)}
         workspaceFolders={workspaceFolders}
         canLaunchAgents={!isBrowserRuntime}
         agentCount={agents.length}
-        needsAttention={needsApproval}
+        needsAttention={needsApproval || approvals.some((a) => a.status === 'pending')}
+      />
+
+      <TaskCommandCenter
+        isOpen={isMissionsOpen}
+        onClose={() => setIsMissionsOpen(false)}
+        tasks={tasks}
+        approvals={approvals}
+        officeState={officeState}
+      />
+
+      <CollaborationCenter
+        isOpen={isCollaborationOpen}
+        onClose={() => setIsCollaborationOpen(false)}
+        messages={messages}
+        handoffs={handoffs}
+        memories={memories}
+        reviews={reviews}
+        collaborationGraph={collaborationGraph}
+        tasks={tasks}
+        officeState={officeState}
+      />
+
+      <HistoricalIntelligenceCenter
+        isOpen={isIntelligenceOpen}
+        onClose={() => setIsIntelligenceOpen(false)}
+      />
+
+      <RuntimeManagerModal
+        isOpen={isRuntimesOpen}
+        onClose={() => setIsRuntimesOpen(false)}
       />
 
       <VersionIndicator

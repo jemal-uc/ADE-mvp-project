@@ -1,0 +1,13 @@
+{
+  "name": "ferret-ade-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ferret ADE Multi-Agent Orchestration Workspace",
+  "scripts": {
+    "orchestrate": "node ./ade-orchestrator/bin/orchestrate.js",
+    "server": "node ./ade-orchestrator/bin/server.js",
+    "test:orchestrator": "npm --prefix ./ade-orchestrator test",
+    "test:server": "node ./ade-orchestrator/test/test-server-api.js",
+    "test:all": "powershell -ExecutionPolicy Bypass -File .\\launch.ps1 -Mode Test"
+  }
+}

@@ -161,25 +161,83 @@ async function executeWorkerTask(taskPlan, workspacePath, validatedTargetFile, o
   // Pass prompt via -p argument (bounded by context-builder budgets to prevent ENAMETOOLONG)
   args.push('-p', workerPrompt);
 
-  const result = await runProcess(
-    AGY_EXE,
-    args,
-    workspacePath,
-    {
-      timeoutMs,
-      hardDeadlineMs: options.hardDeadlineMs || timeoutMs,
-      softDeadlineMs: options.softDeadlineMs,
-      startupGracePeriodMs: options.startupGracePeriodMs,
-      noProgressTimeoutMs: options.noProgressTimeoutMs,
-      softExtensionMs: options.softExtensionMs,
-      maxSoftExtensions: options.maxSoftExtensions,
-      watchPath: validatedTargetFile || workspacePath,
-      onSpawn: options.onSpawn,
-      onProgress: options.onProgress,
-      onSoftDeadline: options.onSoftDeadline,
-      onDeadlineExtended: options.onDeadlineExtended
+  const { defaultClient: registryClient } = require('./agent-office-client');
+  let heartbeatTimer = null;
+  let activeInstanceId = null;
+
+  const originalOnSpawn = options.onSpawn;
+  const onSpawnHandler = (proc) => {
+    if (typeof originalOnSpawn === 'function') {
+      try { originalOnSpawn(proc); } catch {}
     }
-  );
+
+    if (proc && proc.pid) {
+      activeInstanceId = options.instanceId || `ade-worker-${taskPlan.taskId || Date.now().toString(36)}`;
+      const agentName = options.agentName || process.env.ADE_AGENT_NAME || 'Atlas (Worker)';
+      const role = options.role || process.env.ADE_ROLE || 'Implementation Worker';
+      const department = options.department || process.env.ADE_DEPARTMENT || 'Software Engineering';
+      const profileLabel = options.profileLabel || process.env.AGY_PROFILE_LABEL || process.env.ADE_PROFILE_LABEL || 'Account A';
+
+      registryClient.registerAgent({
+        instanceId: activeInstanceId,
+        agentName,
+        runtime: 'antigravity',
+        processId: proc.pid,
+        role,
+        department,
+        profileLabel,
+        workspacePath,
+        projectName: path.basename(workspacePath),
+        sessionId: options.conversationId || options.sessionId,
+        source: 'ade-cli',
+      }).catch(() => {});
+
+      heartbeatTimer = setInterval(() => {
+        if (proc.pid && activeInstanceId) {
+          registryClient.sendHeartbeat(activeInstanceId, proc.pid).catch(() => {});
+        }
+      }, 5000);
+      if (heartbeatTimer.unref) heartbeatTimer.unref();
+    }
+  };
+
+  const env = {
+    ...(options.env || {}),
+    AGY_PROFILE_LABEL: options.profileLabel || process.env.AGY_PROFILE_LABEL || 'Account A',
+    ADE_PROFILE_LABEL: options.profileLabel || process.env.ADE_PROFILE_LABEL || 'Account A',
+    ADE_AGENT_NAME: options.agentName || process.env.ADE_AGENT_NAME || 'Atlas (Worker)',
+    ADE_ROLE: options.role || process.env.ADE_ROLE || 'Implementation Worker',
+    ADE_DEPARTMENT: options.department || process.env.ADE_DEPARTMENT || 'Software Engineering',
+  };
+
+  let result;
+  try {
+    result = await runProcess(
+      AGY_EXE,
+      args,
+      workspacePath,
+      {
+        timeoutMs,
+        hardDeadlineMs: options.hardDeadlineMs || timeoutMs,
+        softDeadlineMs: options.softDeadlineMs,
+        startupGracePeriodMs: options.startupGracePeriodMs,
+        noProgressTimeoutMs: options.noProgressTimeoutMs,
+        softExtensionMs: options.softExtensionMs,
+        maxSoftExtensions: options.maxSoftExtensions,
+        watchPath: validatedTargetFile || workspacePath,
+        onSpawn: onSpawnHandler,
+        onProgress: options.onProgress,
+        onSoftDeadline: options.onSoftDeadline,
+        onDeadlineExtended: options.onDeadlineExtended,
+        env,
+      }
+    );
+  } finally {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (activeInstanceId) {
+      registryClient.deregisterAgent(activeInstanceId).catch(() => {});
+    }
+  }
 
   const classification = result.classification || (
     result.timedOut ? 'TIMEOUT' :

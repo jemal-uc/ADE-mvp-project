@@ -38,7 +38,7 @@ export default [
     },
   },
   {
-    files: ['src/constants.ts'],
+    files: ['src/constants.ts', 'shared/identity.ts', 'shared/task.ts'],
     rules: {
       'pixel-agents/no-inline-colors': 'off',
     },

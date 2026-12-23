@@ -1,0 +1,2554 @@
+{
+  "taskId": "task-mwu4myjg-xjsf",
+  "agentName": "Atlas Supreme",
+  "agentId": "ade-antigravity-2556-mwthvw2y",
+  "assignedAgentPid": 2556,
+  "workerPid": 31944,
+  "parentPid": 29692,
+  "runtime": "antigravity",
+  "executablePath": "C:\\Users\\berto\\AppData\\Local\\agy\\bin\\agy.exe",
+  "command": "C:\\Users\\berto\\AppData\\Local\\agy\\bin\\agy.exe --sandbox --dangerously-skip-permissions -p Create a file named e2e-proof.txt containing exactly:\nADE_HEADQUARTERS_REAL_AGENT_EXECUTION_VERIFIED\nThen return a short execution summary.",
+  "workspacePath": "C:\\Users\\berto\\AppData\\Local\\Temp\\ade-headquarters-e2e",
+  "dispatchTimestamp": "2026-11-24T03:20:19.808Z",
+  "completedTimestamp": "2026-11-24T03:20:35.523Z",
+  "executionDurationMs": 16534,
+  "taskStatus": "completed",
+  "resultSummary": "### Execution Summary\n\n- **File Created**: [`e2e-proof.txt`](file:///C:/Users/berto/AppData/Local/Temp/ade-headquarters-e2e/e2e-proof.txt)\n- **Content**: `ADE_HEADQUARTERS_REAL_AGENT_EXECUTION_VERIFIED`\n- **Status**: Successfully written and verified in the workspace directory.",
+  "artifacts": [
+    "e2e-proof.txt"
+  ],
+  "artifactVerification": {
+    "path": "C:\\Users\\berto\\AppData\\Local\\Temp\\ade-headquarters-e2e\\e2e-proof.txt",
+    "exists": true,
+    "contentMatch": true,
+    "content": "ADE_HEADQUARTERS_REAL_AGENT_EXECUTION_VERIFIED",
+    "sha256": "ee880974353d78a5064433debf444db237f2c27ae3e4f9e4cc6121a4a36efd9e"
+  },
+  "sseEventCount": 630,
+  "sseEvents": [
+    {
+      "timestamp": "2026-11-24T03:20:19.762Z",
+      "type": "agentsReset"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.763Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.764Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.765Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.766Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.767Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.768Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "settingsLoaded"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentToolDone"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.769Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolDone"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolDone"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolDone"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolDone"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.770Z",
+      "type": "tasksLoaded"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.808Z",
+      "type": "taskLifecycleEvent"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.808Z",
+      "type": "taskUpdated",
+      "newStatus": "queued"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.808Z",
+      "type": "taskLifecycleEvent"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.808Z",
+      "type": "taskUpdated",
+      "newStatus": "queued"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.824Z",
+      "type": "taskLifecycleEvent"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:19.824Z",
+      "type": "taskUpdated",
+      "newStatus": "running"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:21.352Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:22.803Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:22.803Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:22.803Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:22.803Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:22.803Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:22.803Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:24.283Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:24.284Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:24.284Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:24.284Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:24.284Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:24.284Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:25.799Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:25.799Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:25.799Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:25.799Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:25.799Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:25.799Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:27.301Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:27.301Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:27.301Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:27.301Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:27.301Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:27.301Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:28.811Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:28.811Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:28.811Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:28.811Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:28.811Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:28.811Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:30.348Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:30.348Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:30.348Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:30.348Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:30.348Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:30.348Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:31.831Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:31.831Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:31.831Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:31.831Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:31.831Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:31.832Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:33.324Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:33.325Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:33.325Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:33.325Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:33.325Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:33.325Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:34.862Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:34.863Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:34.863Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:34.863Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:34.863Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:34.863Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:35.527Z",
+      "type": "taskLifecycleEvent"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:35.527Z",
+      "type": "taskUpdated",
+      "newStatus": "completed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentCreated"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentTeamInfo"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentIdentity"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentToolStart"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentStatus"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentClosed"
+    },
+    {
+      "timestamp": "2026-11-24T03:20:36.342Z",
+      "type": "agentClosed"
+    }
+  ]
+}

@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
+import type {
+  AgentMessage,
+  AgentReview,
+  SharedMemory,
+  TaskHandoff,
+} from '../collaboration.js';
+import type { ADEAgentIdentity } from '../identity.js';
 import { playDoneSound, playPermissionSound, setSoundEnabled } from '../notificationSound.js';
 import type { OfficeState } from '../office/engine/officeState.js';
 import { setFloorSprites } from '../office/floorTiles.js';
@@ -9,6 +16,7 @@ import { setCharacterTemplates } from '../office/sprites/spriteData.js';
 import { extractToolName } from '../office/toolUtils.js';
 import type { OfficeLayout, ToolActivity } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
+import type { ADETask, ADETaskApproval } from '../task.js';
 import { vscode } from '../vscodeApi.js';
 
 export interface SubagentCharacter {
@@ -66,6 +74,16 @@ interface ExtensionMessageState {
   hooksEnabled: boolean;
   setHooksEnabled: (v: boolean) => void;
   hooksInfoShown: boolean;
+  tasks: ADETask[];
+  approvals: ADETaskApproval[];
+  messages: AgentMessage[];
+  handoffs: TaskHandoff[];
+  memories: SharedMemory[];
+  reviews: AgentReview[];
+  collaborationGraph: {
+    nodes: Array<{ id: string; name: string; department?: string; messageCount: number }>;
+    edges: Array<{ source: string; target: string; type: string; count: number; lastActivity: string }>;
+  };
 }
 
 function saveAgentSeats(os: OfficeState): void {
@@ -115,6 +133,16 @@ export function useExtensionMessages(
   const [alwaysShowLabels, setAlwaysShowLabels] = useState(false);
   const [hooksEnabled, setHooksEnabled] = useState(true);
   const [hooksInfoShown, setHooksInfoShown] = useState(true);
+  const [tasks, setTasks] = useState<ADETask[]>([]);
+  const [approvals, setApprovals] = useState<ADETaskApproval[]>([]);
+  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [handoffs, setHandoffs] = useState<TaskHandoff[]>([]);
+  const [memories, setMemories] = useState<SharedMemory[]>([]);
+  const [reviews, setReviews] = useState<AgentReview[]>([]);
+  const [collaborationGraph, setCollaborationGraph] = useState<{
+    nodes: Array<{ id: string; name: string; department?: string; messageCount: number }>;
+    edges: Array<{ source: string; target: string; type: string; count: number; lastActivity: string }>;
+  }>({ nodes: [], edges: [] });
 
   // Track whether initial layout has been loaded (ref to avoid re-render)
   const layoutReadyRef = useRef(false);
@@ -177,10 +205,13 @@ export function useExtensionMessages(
         const teammateName = msg.teammateName as string | undefined;
         const teammateParentId = msg.parentAgentId as number | undefined;
         const teamName = msg.teamName as string | undefined;
+        const preferredPalette = msg.palette as number | undefined;
+        const preferredHueShift = msg.hueShift as number | undefined;
+        const preferredSeatId = msg.seatId as string | undefined;
         setAgents((prev) => (prev.includes(id) ? prev : [...prev, id]));
-        // Don't auto-select teammates (keep focus on lead)
+        // Keep focus on first canonical agent
         if (!isTeammate) {
-          setSelectedAgent(id);
+          setSelectedAgent((prev) => (prev === null ? id : prev));
         }
         if (isTeammate && teammateParentId !== undefined) {
           // Teammate: inherit parent's palette and workspace folderName (teammate runs
@@ -197,7 +228,7 @@ export function useExtensionMessages(
             ch.agentName = teammateName;
           }
         } else {
-          os.addAgent(id, undefined, undefined, undefined, undefined, folderName);
+          os.addAgent(id, preferredPalette, preferredHueShift, preferredSeatId, undefined, folderName);
         }
         saveAgentSeats(os);
       } else if (msg.type === 'agentClosed') {
@@ -555,10 +586,89 @@ export function useExtensionMessages(
           msg.isTeamLead as boolean | undefined,
           msg.leadAgentId as number | undefined,
           msg.teamUsesTmux as boolean | undefined,
+          msg.role as string | undefined,
+          msg.department as string | undefined,
+          msg.profileLabel as string | undefined,
+          msg.instanceId as string | undefined,
         );
+      } else if (msg.type === 'agentIdentity') {
+        const id = msg.id as number;
+        if (msg.identity && typeof msg.identity === 'object') {
+          os.setIdentity(id, msg.identity as ADEAgentIdentity);
+        }
       } else if (msg.type === 'agentTokenUsage') {
         const id = msg.id as number;
         os.setAgentTokens(id, msg.inputTokens as number, msg.outputTokens as number);
+      } else if (msg.type === 'tasksLoaded') {
+        if (Array.isArray(msg.tasks)) {
+          setTasks(msg.tasks as ADETask[]);
+        }
+        if (Array.isArray(msg.approvals)) {
+          setApprovals(msg.approvals as ADETaskApproval[]);
+        }
+      } else if (msg.type === 'taskUpdated') {
+        if (msg.task && typeof msg.task === 'object') {
+          const updated = msg.task as ADETask;
+          setTasks((prev) => {
+            const idx = prev.findIndex((t) => t.taskId === updated.taskId);
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = updated;
+              return copy;
+            }
+            return [updated, ...prev];
+          });
+        }
+      } else if (msg.type === 'approvalUpdated') {
+        if (msg.approval && typeof msg.approval === 'object') {
+          const updated = msg.approval as ADETaskApproval;
+          setApprovals((prev) => {
+            const idx = prev.findIndex((a) => a.approvalId === updated.approvalId);
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = updated;
+              return copy;
+            }
+            return [updated, ...prev];
+          });
+        }
+      } else if (msg.type === 'collaborationLoaded') {
+        if (Array.isArray(msg.messages)) setMessages(msg.messages as AgentMessage[]);
+        if (Array.isArray(msg.handoffs)) setHandoffs(msg.handoffs as TaskHandoff[]);
+        if (Array.isArray(msg.memories)) setMemories(msg.memories as SharedMemory[]);
+        if (Array.isArray(msg.reviews)) setReviews(msg.reviews as AgentReview[]);
+        if (msg.graph && typeof msg.graph === 'object') {
+          setCollaborationGraph(
+            msg.graph as {
+              nodes: Array<{ id: string; name: string; department?: string; messageCount: number }>;
+              edges: Array<{ source: string; target: string; type: string; count: number; lastActivity: string }>;
+            },
+          );
+        }
+      } else if (msg.type === 'collaborationEvent' && msg.event && typeof msg.event === 'object') {
+        const ev = msg.event as { type: string; data: Record<string, unknown> };
+        if (ev.type === 'messageCreated' && ev.data?.message) {
+          const m = ev.data.message as AgentMessage;
+          setMessages((prev) => [m, ...prev]);
+        } else if (ev.type === 'messageUpdated' && ev.data?.message) {
+          const m = ev.data.message as AgentMessage;
+          setMessages((prev) => prev.map((x) => (x.messageId === m.messageId ? m : x)));
+        } else if (ev.type === 'handoffCreated' && ev.data?.handoff) {
+          const h = ev.data.handoff as TaskHandoff;
+          setHandoffs((prev) => [h, ...prev]);
+        } else if (ev.type === 'handoffUpdated' && ev.data?.handoff) {
+          const h = ev.data.handoff as TaskHandoff;
+          setHandoffs((prev) => prev.map((x) => (x.handoffId === h.handoffId ? h : x)));
+        } else if (ev.type === 'memoryCreated' && ev.data?.memory) {
+          const mem = ev.data.memory as SharedMemory;
+          setMemories((prev) => [mem, ...prev]);
+        } else if (ev.type === 'memoryUpdated' && ev.data?.memory) {
+          const mem = ev.data.memory as SharedMemory;
+          setMemories((prev) => prev.map((x) => (x.memoryId === mem.memoryId ? mem : x)));
+        } else if (ev.type === 'reviewCreated' && ev.data?.review) {
+          const r = ev.data.review as AgentReview;
+          setReviews((prev) => [r, ...prev]);
+        }
       }
     };
     window.addEventListener('message', handler);
@@ -587,5 +697,12 @@ export function useExtensionMessages(
     hooksEnabled,
     setHooksEnabled,
     hooksInfoShown,
+    tasks,
+    approvals,
+    messages,
+    handoffs,
+    memories,
+    reviews,
+    collaborationGraph,
   };
 }

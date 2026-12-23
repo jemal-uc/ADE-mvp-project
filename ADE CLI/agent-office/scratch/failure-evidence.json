@@ -1,0 +1,7 @@
+{
+  "duplicateDispatchCompleted": true,
+  "duplicateDispatchRunning": true,
+  "workerTermination": true,
+  "unapprovedDispatchBlocked": true,
+  "illegalTransitionRejected": true
+}

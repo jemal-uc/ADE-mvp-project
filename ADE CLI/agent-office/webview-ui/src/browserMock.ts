@@ -164,10 +164,16 @@ async function decodeFurnitureFromPng(
   catalog: CatalogEntry[],
 ): Promise<Record<string, string[][]>> {
   const sprites: Record<string, string[][]> = {};
-  for (const entry of catalog) {
-    const png = await decodePng(`${base}assets/${entry.furniturePath}`);
-    sprites[entry.id] = readSprite(png, entry.width, entry.height);
-  }
+  await Promise.all(
+    catalog.map(async (entry) => {
+      try {
+        const png = await decodePng(`${base}assets/${entry.furniturePath}`);
+        sprites[entry.id] = readSprite(png, entry.width, entry.height);
+      } catch (err) {
+        console.warn(`[BrowserMock] Failed to decode ${entry.id}:`, err);
+      }
+    }),
+  );
   return sprites;
 }
 
@@ -188,15 +194,14 @@ export async function initBrowserMock(): Promise<void> {
     fetch(`${base}assets/furniture-catalog.json`).then((r) => r.json()) as Promise<CatalogEntry[]>,
   ]);
 
-  const shouldTryDecoded = import.meta.env.DEV;
-  const [decodedCharacters, decodedFloors, decodedWalls, decodedFurniture] = shouldTryDecoded
-    ? await Promise.all([
-        fetchJsonOptional<CharacterDirectionSprites[]>(`${base}assets/decoded/characters.json`),
-        fetchJsonOptional<string[][][]>(`${base}assets/decoded/floors.json`),
-        fetchJsonOptional<string[][][][]>(`${base}assets/decoded/walls.json`),
-        fetchJsonOptional<Record<string, string[][]>>(`${base}assets/decoded/furniture.json`),
-      ])
-    : [null, null, null, null];
+  const shouldTryDecoded = true;
+  const [decodedCharacters, decodedFloors, decodedWalls, decodedFurniture] =
+    await Promise.all([
+      fetchJsonOptional<CharacterDirectionSprites[]>(`${base}assets/decoded/characters.json`),
+      fetchJsonOptional<string[][][]>(`${base}assets/decoded/floors.json`),
+      fetchJsonOptional<string[][][][]>(`${base}assets/decoded/walls.json`),
+      fetchJsonOptional<Record<string, string[][]>>(`${base}assets/decoded/furniture.json`),
+    ]);
 
   const hasDecoded = !!(decodedCharacters && decodedFloors && decodedWalls && decodedFurniture);
 

@@ -15,6 +15,7 @@ export interface ApprovalItem {
 
 export function getAgentAliasKey(ch: Character | undefined, id: number): string {
   if (!ch) return `agent:${id.toString()}`;
+  if (ch.instanceId) return `instance:${ch.instanceId}`;
   if (ch.folderName) return `label:${ch.folderName}`;
   if (ch.teamName || ch.agentName) return `team:${ch.teamName ?? 'team'}:${ch.agentName ?? id}`;
   return `agent:${id.toString()}`;
@@ -40,6 +41,15 @@ export function getAgentDisplayName(
 }
 
 export function getProviderName(ch: Character | undefined): string {
+  if (ch?.runtime) {
+    if (ch.runtime === 'antigravity') return 'Antigravity';
+    if (ch.runtime === 'goose') return 'Goose';
+    if (ch.runtime === 'codex') return 'Codex';
+    if (ch.runtime === 'claude') return 'Claude';
+    return ch.runtime;
+  }
+  if (ch?.agentName?.toLowerCase().includes('goose')) return 'Goose';
+  if (ch?.agentName?.toLowerCase().includes('atlas') || ch?.agentName?.toLowerCase().includes('athena') || ch?.agentName?.toLowerCase().includes('apollo')) return 'Antigravity';
   if (!ch?.folderName) return 'Agent';
   const match = ch.folderName.match(/^([A-Za-z]+)\s+\d+\s+·/);
   return match?.[1] ?? 'Agent';

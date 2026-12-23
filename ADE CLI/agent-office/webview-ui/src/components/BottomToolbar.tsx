@@ -12,6 +12,16 @@ interface BottomToolbarProps {
   isSettingsOpen: boolean;
   onToggleSettings: () => void;
   onOpenService: () => void;
+  isMissionsOpen?: boolean;
+  onToggleMissions?: () => void;
+  taskCount?: number;
+  isCollaborationOpen?: boolean;
+  onToggleCollaboration?: () => void;
+  messageCount?: number;
+  isIntelligenceOpen?: boolean;
+  onToggleIntelligence?: () => void;
+  isRuntimesOpen?: boolean;
+  onToggleRuntimes?: () => void;
   workspaceFolders: WorkspaceFolder[];
   canLaunchAgents?: boolean;
   agentCount?: number;
@@ -25,6 +35,16 @@ export function BottomToolbar({
   isSettingsOpen,
   onToggleSettings,
   onOpenService,
+  isMissionsOpen = false,
+  onToggleMissions,
+  taskCount = 0,
+  isCollaborationOpen = false,
+  onToggleCollaboration,
+  messageCount = 0,
+  isIntelligenceOpen = false,
+  onToggleIntelligence,
+  isRuntimesOpen = false,
+  onToggleRuntimes,
   workspaceFolders,
   canLaunchAgents = true,
   agentCount = 0,
@@ -163,6 +183,52 @@ export function BottomToolbar({
           </Dropdown>
         </div>
       )}
+      <Button
+        variant={isMissionsOpen ? 'accent' : 'default'}
+        size="md"
+        onClick={onToggleMissions}
+        title="Open ADE Mission & Task Command Center"
+        className="flex items-center gap-2"
+      >
+        <span>Missions</span>
+        {taskCount !== undefined && taskCount > 0 && (
+          <span className="bg-bg-dark border border-border px-1.5 py-0.2 text-2xs text-text">
+            {taskCount}
+          </span>
+        )}
+      </Button>
+      <Button
+        variant={isCollaborationOpen ? 'accent' : 'default'}
+        size="md"
+        onClick={onToggleCollaboration}
+        title="Open Multi-Agent Collaboration Center"
+        className="flex items-center gap-2"
+      >
+        <span>🤝 Collaboration</span>
+        {messageCount !== undefined && messageCount > 0 && (
+          <span className="bg-bg-dark border border-border px-1.5 py-0.2 text-2xs text-text">
+            {messageCount}
+          </span>
+        )}
+      </Button>
+      <Button
+        variant={isIntelligenceOpen ? 'accent' : 'default'}
+        size="md"
+        onClick={onToggleIntelligence}
+        title="Open Historical Telemetry & Intelligence Center"
+        className="flex items-center gap-2"
+      >
+        <span>📊 Intelligence</span>
+      </Button>
+      <Button
+        variant={isRuntimesOpen ? 'accent' : 'default'}
+        size="md"
+        onClick={onToggleRuntimes}
+        title="Open Multi-Runtime Account & Authentication Manager"
+        className="flex items-center gap-2"
+      >
+        <span>🛡️ Runtimes</span>
+      </Button>
       <Button
         variant={isEditMode ? 'active' : 'default'}
         size="md"

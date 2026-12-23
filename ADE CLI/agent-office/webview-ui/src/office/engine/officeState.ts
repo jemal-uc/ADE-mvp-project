@@ -773,6 +773,10 @@ export class OfficeState {
     isTeamLead?: boolean,
     leadAgentId?: number,
     teamUsesTmux?: boolean,
+    role?: string,
+    department?: string,
+    profileLabel?: string,
+    instanceId?: string,
   ): void {
     const ch = this.characters.get(id);
     if (!ch) return;
@@ -782,6 +786,43 @@ export class OfficeState {
     ch.leadAgentId = leadAgentId;
     if (teamUsesTmux !== undefined) {
       ch.teamUsesTmux = teamUsesTmux;
+    }
+    if (role !== undefined) ch.role = role;
+    if (department !== undefined) ch.department = department;
+    if (profileLabel !== undefined) ch.profileLabel = profileLabel;
+    if (instanceId !== undefined) ch.instanceId = instanceId;
+  }
+
+  setIdentity(
+    id: number,
+    identity: {
+      instanceId: string;
+      agentName: string;
+      role: string;
+      department: string;
+      profileLabel?: string;
+      runtime?: string;
+      registeredAt?: string;
+      lastHeartbeatAt?: string;
+      source?: string;
+    },
+  ): void {
+    const ch = this.characters.get(id);
+    if (!ch) return;
+    ch.instanceId = identity.instanceId;
+    ch.agentName = identity.agentName;
+    ch.role = identity.role;
+    ch.department = identity.department;
+    ch.teamName = identity.department;
+    ch.profileLabel = identity.profileLabel;
+    ch.runtime = identity.runtime;
+    ch.registeredAt = identity.registeredAt;
+    ch.lastHeartbeatAt = identity.lastHeartbeatAt;
+    ch.source = identity.source;
+    if (identity.role) {
+      ch.isTeamLead =
+        identity.role.toLowerCase().includes('lead') ||
+        identity.role.toLowerCase().includes('orchestrator');
     }
   }
 

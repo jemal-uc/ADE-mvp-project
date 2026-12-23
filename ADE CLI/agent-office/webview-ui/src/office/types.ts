@@ -198,6 +198,17 @@ export interface Character {
   leadAgentId?: number;
   /** True when lead spawns teammates via tmux (run_in_background Agent calls) */
   teamUsesTmux?: boolean;
+
+  // -- ADE Identity & Department Contract --
+  instanceId?: string;
+  role?: string;
+  department?: string;
+  profileLabel?: string;
+  runtime?: string;
+  registeredAt?: string;
+  lastHeartbeatAt?: string;
+  source?: string;
+
   /** Cumulative input tokens consumed */
   inputTokens: number;
   /** Cumulative output tokens consumed */

@@ -33,6 +33,7 @@ import {
   VOID_TILE_DASH_PATTERN,
   VOID_TILE_OUTLINE_COLOR,
 } from '../../constants.js';
+import { getDepartmentColor } from '../../identity.js';
 import { getColorizedFloorSprite, hasFloorSprites, WALL_COLOR } from '../floorTiles.js';
 import { getCachedSprite, getOutlineSprite } from '../sprites/spriteCache.js';
 import {
@@ -174,6 +175,25 @@ export function renderScene(
         },
       });
       continue;
+    }
+
+    // Department accent indicator under character's feet
+    if (ch.department && !ch.isSubagent) {
+      const deptColor = getDepartmentColor(ch.department);
+      drawables.push({
+        zY: charZY - 1,
+        draw: (c) => {
+          c.save();
+          c.fillStyle = deptColor;
+          c.globalAlpha = 0.5;
+          const centerX = Math.round(offsetX + ch.x * zoom);
+          const centerY = Math.round(offsetY + (ch.y + sittingOffset) * zoom - 2 * zoom);
+          c.beginPath();
+          c.ellipse(centerX, centerY, 6 * zoom, 2.5 * zoom, 0, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        },
+      });
     }
 
     // White outline: full opacity for selected, 50% for hover
