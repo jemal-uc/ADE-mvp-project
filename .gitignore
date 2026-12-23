@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnp
+.pnp.js
+
+# Python virtual environments & caches
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Build & bundle outputs
+dist/
+**/dist/
+out/
+build/
+*.vsix
+*.tsbuildinfo
+
+# Operational SQLite databases, WAL/SHM & backups
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+backups/
+ADE/ade-orchestrator/data/
+
+# Encrypted vaults, tokens, secrets & environment files
+.env
+.env.*
+!.env.example
+*.enc
+*.dpapi
+*.pem
+*.key
+session.token
+runner-config.json
+
+# Ephemeral sandboxes, installers, logs & OS files
+ADE/installers/
+ADE/sandbox/*
+!ADE/sandbox/orchestrator_adapter.js
+*.exe
+*.msi
+*.zip
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
